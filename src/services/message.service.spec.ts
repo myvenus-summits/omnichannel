@@ -401,6 +401,65 @@ describe('MessageService', () => {
       ).rejects.toThrow('Failed to send message: Invalid recipient');
     });
 
+    // DEV-236: 보낸 뒤 저장하는 사이 echo 웹훅(Instagram)이 같은 channelMessageId 를 먼저
+    // 저장할 수 있다. 메시지는 이미 나갔으므로 발송 실패로 돌려주면 안 된다 — 직원이 다시 보낸다.
+    describe('channelMessageId 가 먼저 저장된 경우 (DEV-236)', () => {
+      const savedByEcho: IMessage = {
+        id: 77,
+        conversationId: 1,
+        channelMessageId: 'SM_RACE',
+        direction: 'outbound',
+        senderName: null,
+        senderUserId: null,
+        contentType: 'text',
+        contentText: 'Hello',
+        contentMediaUrl: null,
+        status: 'sent',
+        metadata: null,
+        createdAt: new Date(),
+      };
+
+      beforeEach(() => {
+        mockWhatsAppAdapter.sendMessage.mockResolvedValue({
+          success: true,
+          channelMessageId: 'SM_RACE',
+        });
+      });
+
+      it('23505 로 저장이 실패하고 같은 메시지가 있으면 그 메시지를 돌려준다', async () => {
+        mockMessageRepository.create.mockRejectedValue(
+          Object.assign(new Error('duplicate key'), { code: '23505' }),
+        );
+        mockMessageRepository.findByChannelMessageId.mockResolvedValue(savedByEcho);
+
+        const result = await service.sendMessage(1, { contentType: 'text', contentText: 'Hello' });
+
+        expect(result).toBe(savedByEcho);
+        expect(mockMessageRepository.findByChannelMessageId).toHaveBeenCalledWith('SM_RACE');
+        expect(mockConversationService.updateLastMessage).toHaveBeenCalled();
+      });
+
+      it('23505 인데 같은 메시지를 못 찾으면 오류를 그대로 올린다', async () => {
+        const error = Object.assign(new Error('duplicate key'), { code: '23505' });
+        mockMessageRepository.create.mockRejectedValue(error);
+        mockMessageRepository.findByChannelMessageId.mockResolvedValue(null);
+
+        await expect(
+          service.sendMessage(1, { contentType: 'text', contentText: 'Hello' }),
+        ).rejects.toBe(error);
+      });
+
+      it('중복이 아닌 저장 오류는 다시 찾지 않고 그대로 올린다', async () => {
+        const error = new Error('connection terminated');
+        mockMessageRepository.create.mockRejectedValue(error);
+
+        await expect(
+          service.sendMessage(1, { contentType: 'text', contentText: 'Hello' }),
+        ).rejects.toBe(error);
+        expect(mockMessageRepository.findByChannelMessageId).not.toHaveBeenCalled();
+      });
+    });
+
     it('should include sender user id when provided', async () => {
       mockWhatsAppAdapter.sendMessage.mockResolvedValue({
         success: true,

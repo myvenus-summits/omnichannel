@@ -24,6 +24,7 @@ const omnichannel_gateway_1 = require("../gateways/omnichannel.gateway");
 const conversation_service_1 = require("./conversation.service");
 const message_service_1 = require("./message.service");
 const interfaces_1 = require("../interfaces");
+const unique_violation_1 = require("./unique-violation");
 /**
  * 아직 "실명"이 아닌 대화 이름인지 판정한다.
  *
@@ -340,23 +341,36 @@ let WebhookService = WebhookService_1 = class WebhookService {
                 }
             }
         }
-        const message = await this.messageRepository.create({
-            conversationId: conversation.id,
-            channelMessageId: event.message.channelMessageId,
-            direction: event.message.direction,
-            senderName,
-            senderUserId: null,
-            contentType: event.message.contentType,
-            contentText: event.message.contentText ?? null,
-            contentMediaUrl: mediaUrl,
-            replyToMessageId,
-            replyToPreview,
-            status: event.message.direction === 'inbound' ? 'delivered' : 'sent',
-            metadata: (event.message.metadata || transformedMetadata)
-                ? { ...event.message.metadata, ...transformedMetadata }
-                : null,
-            createdAt: event.message.timestamp,
-        });
+        // 앞의 findByChannelMessageId 확인과 이 INSERT 사이에 같은 메시지가 저장될 수 있다
+        // (Instagram 답장 저장과 그 echo 웹훅이 겹칠 때 — DEV-236). 이미 저장된 메시지이므로 건너뛴다.
+        let message;
+        try {
+            message = await this.messageRepository.create({
+                conversationId: conversation.id,
+                channelMessageId: event.message.channelMessageId,
+                direction: event.message.direction,
+                senderName,
+                senderUserId: null,
+                contentType: event.message.contentType,
+                contentText: event.message.contentText ?? null,
+                contentMediaUrl: mediaUrl,
+                replyToMessageId,
+                replyToPreview,
+                status: event.message.direction === 'inbound' ? 'delivered' : 'sent',
+                metadata: (event.message.metadata || transformedMetadata)
+                    ? { ...event.message.metadata, ...transformedMetadata }
+                    : null,
+                createdAt: event.message.timestamp,
+            });
+        }
+        catch (error) {
+            if ((0, unique_violation_1.isUniqueViolation)(error) &&
+                (await this.messageRepository.findByChannelMessageId(event.message.channelMessageId))) {
+                this.logger.warn(`Message ${event.message.channelMessageId} was saved concurrently (unique violation), skipping`);
+                return;
+            }
+            throw error;
+        }
         // Update conversation
         const newUnreadCount = event.message.direction === 'inbound'
             ? (conversation.unreadCount ?? 0) + 1

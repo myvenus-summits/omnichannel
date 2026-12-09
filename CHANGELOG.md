@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.10.5] - 2026-12-09
+
+### Fixed
+
+- `POST /webhooks/meta`: 처리 실패가 unhandled rejection 으로 새어 소비 서비스 프로세스가 종료되던 것. `handleMeta` 는 여전히 처리를 기다리지 않고 바로 200 을 주지만, 실패는 잡아 ERROR 로그로 남긴다. 12-09 myderma prod 가 Instagram echo 중복 저장 오류 하나로 약 2분 503 이었다. (DEV-236)
+- 웹훅 메시지 저장(`handleMessageEvent`)이 `channelMessageId` unique 위반(23505)으로 실패하고 같은 메시지가 이미 저장돼 있으면 건너뛴다. 직원 답장 저장과 그 Instagram echo 웹훅이 겹쳐 둘 다 사전 확인을 통과한 경우다. (DEV-236)
+- 발송 경로(`sendMessage`)도 같다: 보낸 뒤 저장이 23505 로 실패하고 같은 메시지가 이미 저장돼 있으면 발송 실패 대신 그 메시지를 돌려준다. 메시지는 이미 나갔으므로 실패로 돌려주면 직원이 다시 보낸다. (DEV-236)
+
+### 소비처가 알아야 할 것
+
+- 23505 인데 다시 조회해도 메시지가 없으면, 그리고 다른 저장 오류는 지금처럼 그대로 올린다.
+- 발송 경로에서 echo 가 먼저 저장한 행을 돌려받으면 그 행의 `senderUserId` 는 비어 있다(echo 는 보낸 직원을 모른다).
+
 ## [1.10.4] - 2026-11-06
 
 ### Fixed
