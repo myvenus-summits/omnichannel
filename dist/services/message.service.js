@@ -19,6 +19,7 @@ const interfaces_1 = require("../interfaces");
 const whatsapp_adapter_1 = require("../adapters/whatsapp.adapter");
 const instagram_adapter_1 = require("../adapters/instagram.adapter");
 const conversation_service_1 = require("./conversation.service");
+const unique_violation_1 = require("./unique-violation");
 const CHANNEL_MESSAGE_LIMITS = {
     whatsapp: 1024,
     instagram: 1000,
@@ -166,28 +167,44 @@ let MessageService = MessageService_1 = class MessageService {
         if (!result.success) {
             throw new common_1.BadRequestException(`Failed to send message: ${result.error}`);
         }
-        const message = await this.create({
-            conversationId,
-            // `||` (not `??`) so an empty-string channelMessageId from the adapter
-            // also falls back — `??` only catches null/undefined and would let '' pass.
-            channelMessageId: result.channelMessageId || `local-${Date.now()}`,
-            direction: 'outbound',
-            senderUserId,
-            contentType: dto.contentType,
-            contentText: dto.contentText ?? null,
-            contentMediaUrl: dto.contentMediaUrl ?? null,
-            replyToMessageId,
-            replyToPreview,
-            status: 'sent',
-            senderName: senderName ?? null,
-            // 어느 템플릿을 보냈는지는 이 시점에만 알 수 있다. 저장하지 않으면 남는 것은
-            // `contentType='template'` 과 렌더된 본문뿐이고, 본문은 변수가 치환돼 있어
-            // 어느 마스터에서 왔는지 되짚을 수 없다(문구가 개정되면 더더욱).
-            // 호출부는 수동(CRM 템플릿 모달)·자동(예약 알림 등) 모두 이미 templateId 를 넘긴다.
-            metadata: dto.contentType === 'template' && dto.templateId
-                ? { templateSid: dto.templateId }
-                : null,
-        });
+        // `||` (not `??`) so an empty-string channelMessageId from the adapter
+        // also falls back — `??` only catches null/undefined and would let '' pass.
+        const channelMessageId = result.channelMessageId || `local-${Date.now()}`;
+        // 메시지는 이미 나갔다. 저장 직전에 같은 channelMessageId 가 먼저 저장될 수 있다
+        // (Instagram echo 웹훅이 답장 저장보다 먼저 들어올 때 — DEV-236). 그때 발송 실패로
+        // 돌려주면 직원이 같은 메시지를 다시 보내므로, 이미 저장된 메시지를 결과로 쓴다.
+        let message;
+        try {
+            message = await this.create({
+                conversationId,
+                channelMessageId,
+                direction: 'outbound',
+                senderUserId,
+                contentType: dto.contentType,
+                contentText: dto.contentText ?? null,
+                contentMediaUrl: dto.contentMediaUrl ?? null,
+                replyToMessageId,
+                replyToPreview,
+                status: 'sent',
+                senderName: senderName ?? null,
+                // 어느 템플릿을 보냈는지는 이 시점에만 알 수 있다. 저장하지 않으면 남는 것은
+                // `contentType='template'` 과 렌더된 본문뿐이고, 본문은 변수가 치환돼 있어
+                // 어느 마스터에서 왔는지 되짚을 수 없다(문구가 개정되면 더더욱).
+                // 호출부는 수동(CRM 템플릿 모달)·자동(예약 알림 등) 모두 이미 templateId 를 넘긴다.
+                metadata: dto.contentType === 'template' && dto.templateId
+                    ? { templateSid: dto.templateId }
+                    : null,
+            });
+        }
+        catch (error) {
+            const existing = (0, unique_violation_1.isUniqueViolation)(error)
+                ? await this.messageRepository.findByChannelMessageId(channelMessageId)
+                : null;
+            if (!existing)
+                throw error;
+            this.logger.warn(`Message ${channelMessageId} was saved concurrently (unique violation), using the saved row`);
+            message = existing;
+        }
         await this.conversationService.updateLastMessage(conversationId, dto.contentText?.substring(0, 100) ?? '[Media]', new Date());
         if (conversation.assignedUserId == null) {
             try {

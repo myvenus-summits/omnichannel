@@ -107,13 +107,16 @@ export class WebhookController {
   handleMeta(@Body() payload: unknown) {
     this.logger.log('Received Meta webhook');
 
-    try {
-      this.webhookService.handleMetaWebhook(payload);
-      return 'EVENT_RECEIVED';
-    } catch (error) {
-      this.logger.error('Failed to process Meta webhook', error);
-      return 'EVENT_RECEIVED';
-    }
+    // Meta 에는 처리를 기다리지 않고 바로 200 을 준다. 대신 처리 실패는 여기서 반드시 잡는다.
+    // 예전에는 await 없는 호출을 try/catch 로 감싸 비동기 실패를 못 잡았고, 그 rejection 이
+    // unhandled 로 새어 서버 프로세스가 종료됐다(DEV-236: 12-09 myderma prod 약 2분 503).
+    void this.webhookService.handleMetaWebhook(payload).catch((error: unknown) => {
+      this.logger.error(
+        'Failed to process Meta webhook',
+        error instanceof Error ? error.stack ?? error.message : String(error),
+      );
+    });
+    return 'EVENT_RECEIVED';
   }
 
   @Post('twilio/status')
