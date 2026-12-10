@@ -94,6 +94,21 @@ function shouldReplaceConversationReferral(existingReferral, messageReferral) {
         return true;
     return !isAdReferral(existingReferral) && isAdReferral(messageReferral);
 }
+/**
+ * 수신 미디어를 받을 번호 설정. 수신 채널 조회(`webhookChannelResolver`) 값을 먼저, 빈 칸은 발송용
+ * `channelCredentialsResolver` 값으로 채운다 — 호스트가 토큰을 한쪽에만 넣어도 미디어가 막히지 않게.
+ * (둘 다 비면 어댑터가 모듈 기본값을 쓴다.)
+ */
+function mergeCloudConfig(inbound, send) {
+    if (!inbound && !send)
+        return undefined;
+    return {
+        accessToken: inbound?.accessToken || send?.accessToken,
+        phoneNumberId: inbound?.phoneNumberId || send?.phoneNumberId,
+        messagingAccountId: inbound?.messagingAccountId || send?.messagingAccountId,
+        graphApiVersion: inbound?.graphApiVersion || send?.graphApiVersion,
+    };
+}
 /** `next` 가 `current` 보다 앞서지 않는가. 현재 값이 없거나 읽을 수 없으면 true. */
 function isNotOlder(next, current) {
     if (!current)
@@ -425,7 +440,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
         if (event.message.mediaRef && !mediaUrl) {
             const stored = await this.storeInboundMedia(event.message, resolvedConfig, {
                 ...resolvedCredentials,
-                ...(resolvedConfig?.whatsappCloud ? { whatsappCloud: resolvedConfig.whatsappCloud } : {}),
+                whatsappCloud: mergeCloudConfig(resolvedConfig?.whatsappCloud, resolvedCredentials?.whatsappCloud),
             });
             mediaUrl = stored.url;
             transformedMetadata = { ...transformedMetadata, ...stored.metadata };

@@ -12,7 +12,7 @@ All notable changes to this project will be documented in this file.
   - 서명(`X-Hub-Signature-256`)을 패키지 안에서 검증한다(fail-closed). 앱 시크릿 · rawBody 가 없으면 500, 서명이 없거나 틀리면 401, 처리 실패는 500(Meta 가 다시 보낸다). 실패 응답은 예외를 던지지 않고 상태 코드로만 돌려준다 — 호스트 전역 예외 필터가 요청 body(고객 번호 · 메시지)를 오류 알림에 싣지 않게 한다. 실패는 패키지 ERROR · WARN 로그로 남는다.
   - 병행 기간 중복 막기: 라우팅이 꺼진 번호는 Twilio 와 Cloud API 가 같은 수신을 둘 다 받는다. 그 번호의 `whatsappProvider` 경로로 온 수신만 저장한다. Twilio 경로도 같은 규칙을 탄다. Cloud 수신 중 채널 조회(`webhookChannelResolver`)가 예외를 던지면 500 으로 돌려 Meta 가 다시 보내게 한다(건너뛰고 200 을 주면 메시지가 사라진다).
   - 수신 미디어 다운로드 URL 은 Meta 도메인(`*.fbsbx.com` · `*.facebook.com` · `*.fbcdn.net` · `*.whatsapp.net`)일 때만 토큰을 싣는다. 연락처 공유는 `contactName` · `contactPhone` 만, 위치는 좌표 · 이름 · 주소만 metadata 에 남긴다(카드 원본은 저장하지 않는다).
-- 모듈 옵션 `whatsappCloud`(앱 시크릿 · 검증 토큰 · 기본 토큰), `mediaUploader`(id 로 온 수신 미디어를 패키지가 내려받아 넘기면 호스트가 올린다), `whatsappCloudTemplateResolver`(ContentSid → Cloud 템플릿).
+- 모듈 옵션 `whatsappCloud`(앱 시크릿 · 검증 토큰 · 기본 토큰), `mediaUploader`(id 로 온 수신 미디어를 패키지가 내려받아 넘기면 호스트가 올린다 — 내려받을 토큰은 `webhookChannelResolver` 결과 → `channelCredentialsResolver` 결과 → 모듈 기본값 순으로 찾는다), `whatsappCloudTemplateResolver`(ContentSid → Cloud 템플릿).
 - `ResolvedChannelConfig` · `channelCredentialsResolver` 결과 · `AdapterCredentialsOverride` 에 `whatsappProvider` · `whatsappCloud`.
 - `classifyWhatsAppError(code)` · `shouldPauseBulkSend(category)` — Twilio · Cloud API 오류 코드를 같은 분류로. `SendMessageResult.errorCode`(Twilio 템플릿 · Messaging API 실패, Cloud API 실패에 실린다).
 - `IMessageRepository.updateChannelMessageId?(messageId, channelMessageId)` (선택).

@@ -1138,7 +1138,8 @@ const token = await whatsAppAdapter.generateAccessToken('user-identity');
    resolver 결과를 캐시하면 모든 인스턴스의 캐시가 새 값을 받은 뒤에 수신 라우팅을 옮긴다(아래 병행 기간).
 6. **미디어** `mediaUploader`: Cloud API 는 수신 미디어를 URL 이 아니라 id 로 준다. 패키지가 내려받아
    바이트를 넘기면 호스트가 저장소에 올리고 URL 을 돌려준다. 없으면 `metadata.mediaId` 만 남는다.
-   저장소 키는 `channelMessageId` 로 정해 재전송 때 덮어쓰게 한다.
+   저장소 키는 `channelMessageId` 로 정해 재전송 때 덮어쓰게 한다. 내려받을 토큰은 `webhookChannelResolver` 결과 →
+   `channelCredentialsResolver` 결과 → 모듈 기본값 순으로 찾는다.
 7. **템플릿** `whatsappCloudTemplateResolver`: 호스트가 넘기는 템플릿 값(Twilio ContentSid)을
    Cloud API 템플릿(이름 + 언어 + 구성 요소)으로 바꾼다. `cloud:<언어>:<이름>` 으로 넘기면 거치지 않는다.
 8. Meta 앱 웹훅 콜백을 `https://<호스트>/webhooks/whatsapp-cloud` 로 등록하고 `messages` field 를 구독한다.

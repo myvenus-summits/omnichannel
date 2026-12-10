@@ -411,6 +411,49 @@ describe('WebhookService — WhatsApp Cloud API (AXRND-188)', () => {
       image: { id: 'MEDIA1', mime_type: 'image/jpeg', caption: 'foto' },
     };
 
+    describe('내려받을 토큰', () => {
+      const credsResolver = jest.fn();
+      const tokenUsed = () => (download.mock.calls[0]?.[1] as { whatsappCloud?: { accessToken?: string } })?.whatsappCloud?.accessToken;
+      let download: jest.SpyInstance;
+
+      beforeEach(() => {
+        credsResolver.mockReset();
+        build({ whatsappCloud: {}, channelCredentialsResolver: credsResolver });
+        download = jest
+          .spyOn(cloudAdapter, 'downloadMedia')
+          .mockResolvedValue({ data: Buffer.from([1]), mimeType: 'image/jpeg' });
+        mediaUploader.mockResolvedValue('https://storage.example/m/t.jpg');
+      });
+
+      it('수신 채널 조회에 토큰이 없으면 발송용 channelCredentialsResolver 의 토큰을 쓴다', async () => {
+        resolver.mockResolvedValue(cloudChannel({ whatsappCloud: { phoneNumberId: 'PNID' } }));
+        credsResolver.mockResolvedValue({ whatsappCloud: { accessToken: 'send-token', phoneNumberId: 'PNID' } });
+
+        await service.handleWhatsAppCloudWebhook(cloudPayload({ messages: [imageMessage] }));
+
+        expect(credsResolver).toHaveBeenCalledWith(7);
+        expect(tokenUsed()).toBe('send-token');
+        expect(mediaUploader).toHaveBeenCalled();
+      });
+
+      it('둘 다 토큰이 있으면 수신 채널 조회 값이 먼저다', async () => {
+        credsResolver.mockResolvedValue({ whatsappCloud: { accessToken: 'send-token' } });
+        await service.handleWhatsAppCloudWebhook(cloudPayload({ messages: [imageMessage] }));
+        expect(tokenUsed()).toBe('channel-token');
+      });
+
+      it('발송용 resolver 가 실패해도 던지지 않고 토큰 없이 진행한다', async () => {
+        resolver.mockResolvedValue(cloudChannel({ whatsappCloud: { phoneNumberId: 'PNID' } }));
+        credsResolver.mockRejectedValue(new Error('vault down'));
+
+        await expect(
+          service.handleWhatsAppCloudWebhook(cloudPayload({ messages: [imageMessage] })),
+        ).resolves.toBeUndefined();
+        expect(tokenUsed()).toBeUndefined();
+        expect(messageRepository.create).toHaveBeenCalled();
+      });
+    });
+
     it('패키지가 내려받고 호스트 훅이 올린 URL 로 저장한다', async () => {
       const download = jest
         .spyOn(cloudAdapter, 'downloadMedia')
