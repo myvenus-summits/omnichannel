@@ -13,7 +13,9 @@ export interface WhatsAppCloudTemplate {
     name: string;
     language: string;
     /**
-     * 생략하면 변수(`{ "1": .., "2": .. }`)를 번호 순서대로 본문 인자로 넣는다.
+     * 생략하면 변수(`{ "1": .., "2": .. }`)를 번호 순서대로 본문 인자로 넣는다. 본문에 같은 변수가 두 번 나오거나
+     * 버튼 · 헤더에 변수가 있는 템플릿은 이 기본값이 틀린다 — Twilio 에서 옮겨 온 템플릿은 Twilio 가 변수 번호를
+     * 다시 매겨 MW 실측 67개 중 31개가 그랬다. 그런 템플릿은 `buildCloudTemplateFromTwilioContent` 결과를 쓴다.
      * 헤더 · 버튼 변수, quick-reply 버튼 payload 가 있는 템플릿은 여기에 직접 넣는다 — payload 를 싣지
      * 않으면 Meta 는 버튼 탭 웹훅의 payload 에 버튼 문구를 넣는다(버튼 id 로 분기하는 소비처가 깨진다).
      */
