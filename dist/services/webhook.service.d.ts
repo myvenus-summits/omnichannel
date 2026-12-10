@@ -9,6 +9,12 @@ import type { IConversationRepository, IMessageRepository, IContactChannelReposi
 import { type OmnichannelModuleOptions } from '../interfaces';
 import type { InstagramWebhookDto } from '../dto/instagram-webhook.dto';
 /**
+ * 수신 훅 진행 표시(AXRND-501) — 메시지 metadata 의 키. 저장할 때 `pending`, 훅이 끝나면 `done`.
+ * 재전송으로 이미 저장된 메시지가 다시 오면 `pending` 일 때만 훅을 다시 부른다. 이 표시가 없는 메시지
+ * (훅을 등록하기 전에 저장된 것)는 다시 부르지 않는다.
+ */
+export declare const INBOUND_HOOK_METADATA_KEY = "omnichannelInboundHook";
+/**
  * 아직 "실명"이 아닌 대화 이름인지 판정한다.
  *
  * 비어 있거나, 식별자/전화번호를 그대로 넣어둔 경우를 placeholder 로 본다:
@@ -86,6 +92,18 @@ export declare class WebhookService {
     private processEvent;
     private handleMessageEvent;
     /**
+     * 웹훅 식별자로 채널 설정을 찾는다(멀티테넌트). 컨트롤러가 서명 검증 때 이미 찾았으면 그것을 쓴다.
+     */
+    private resolveInboundChannel;
+    private isInboundHookPending;
+    /** 저장은 됐지만 수신 훅이 실패했던 메시지 — 재전송이 왔을 때 훅만 다시 부른다(AXRND-501). */
+    private retryInboundHook;
+    /**
+     * 수신 훅을 부르고, 끝나면 진행 표시를 `done` 으로 바꾼다. 실패하면 재전송해 주는 경로(Cloud API ·
+     * Instagram)는 던져서 웹훅을 500 으로 끝내고, Twilio 경로는 로그만 남긴다(다시 오지 않는다).
+     */
+    private runInboundHook;
+    /**
      * id 로 온 수신 미디어를 내려받아 호스트 `mediaUploader` 로 올린다(Cloud API).
      *
      * 실패해도 던지지 않는다 — 메시지는 미디어 URL 없이 저장하고 `metadata.mediaId` 를 남긴다(Twilio 경로의
@@ -98,6 +116,8 @@ export declare class WebhookService {
      */
     private saveInstagramContactProfile;
     private handleStatusUpdate;
+    /** 상태 훅(AXRND-501). 실패 처리는 수신 훅과 같다 — 재전송해 주는 경로는 던지고, Twilio 는 로그만. */
+    private runStatusHook;
     private handleReactionEvent;
     private handleConversationCreated;
 }

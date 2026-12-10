@@ -2,7 +2,10 @@ import { ModuleMetadata, Type, InjectionToken, OptionalFactoryDependency, Provid
 import type { IConversationRepository, IMessageRepository, IQuickReplyRepository, IContactChannelRepository } from './repository.interface';
 import type { IMessageTemplateRepository, ITemplateHistoryRepository } from './message-template.interface';
 import type { IStorageAdapter } from './storage.interface';
-import type { MessageContentType, WhatsAppProvider } from '../types';
+import type { ChannelType, MessageContentType, MessageStatus, WhatsAppProvider } from '../types';
+import type { WhatsAppErrorCategory } from '../providers/whatsapp-error-codes';
+import type { IConversation } from './conversation.interface';
+import type { IMessage } from './message.interface';
 import type { WhatsAppCloudTemplate } from '../providers/whatsapp-cloud/send';
 import type { IArchivedConversationRepository } from '../services/archive.service';
 import type { IMasterTemplateRepository, ITemplateDeploymentRepository } from './master-template.interface';
@@ -247,6 +250,28 @@ export interface OmnichannelModuleOptions {
         channel: string;
     }) => Promise<void> | void;
     /**
+     * 수신 메시지 훅(AXRND-501) — 공급사(Twilio · Cloud API)와 무관한 같은 모양으로, **저장한 뒤** 부른다.
+     * 수신거부 키워드(STOP · START) · legacy 안내처럼 Twilio 라우트 미들웨어에 붙어 있던 처리를 옮겨 오는 자리다.
+     *
+     * - 수신(inbound) 메시지만, 그 번호의 `whatsappProvider` 경로로 와서 저장된 것만 부른다(병행 기간에 다른
+     *   경로로 온 같은 메시지는 저장하지 않으므로 훅도 부르지 않는다).
+     * - **실패하면**: 다시 보내 주는 경로(Cloud API · Instagram)는 웹훅이 500 으로 끝나 Meta 가 다시 보낸다.
+     *   다시 온 메시지는 이미 저장돼 있으므로 저장은 건너뛰고 **훅만 다시 부른다**(`isRetry: true`). 메시지
+     *   metadata 의 `omnichannelInboundHook`(`pending` → `done`)로 판정하므로 `IMessageRepository.updateMetadata`
+     *   (병합)가 있어야 한다 — 없으면 다시 부르지 않는다(경고). Twilio 경로는 다시 보내지 않으므로 실패를 로그로만
+     *   남긴다.
+     * - 그래서 **같은 메시지로 두 번 이상 불릴 수 있다** — 멱등이어야 한다.
+     * - 웹훅 응답이 훅을 기다린다. 오래 걸리는 일(발송 · 외부 호출)은 호스트가 큐로 넘긴다.
+     */
+    onInboundMessage?: (event: InboundMessageHookEvent) => Promise<void> | void;
+    /**
+     * 상태 콜백 훅(AXRND-501) — 상태를 반영한 **뒤에** 부른다(역행이라 건너뛴 상태는 부르지 않는다).
+     * 템플릿 실패 감지 · 알림처럼 `webhooks/twilio/status` 미들웨어에 붙어 있던 처리를 옮겨 오는 자리다.
+     * 실패 처리는 `onInboundMessage` 와 같다(Cloud API 는 500 → 재전송 → 같은 상태로 다시 불린다). 멱등이어야 한다.
+     * 상태 콜백은 발송량의 몇 배로 오므로, 필요 없는 상태는 맨 앞에서 거른다.
+     */
+    onMessageStatus?: (event: MessageStatusHookEvent) => Promise<void> | void;
+    /**
      * 수신 미디어 URL을 변환하는 훅 (예: Twilio URL → S3 업로드)
      * @param url - 원본 미디어 URL
      * @param contentType - 미디어 타입 (image, video, audio, contact, file)
@@ -315,4 +340,50 @@ export interface OmnichannelModuleAsyncOptions extends Pick<ModuleMetadata, 'imp
     extraProviders?: Provider[];
 }
 export declare const OMNICHANNEL_MODULE_OPTIONS = "OMNICHANNEL_MODULE_OPTIONS";
+/**
+ * 수신 메시지 훅 이벤트(AXRND-501). Twilio · Cloud API 두 경로에서 같은 모양으로 온다.
+ * 값은 저장된 메시지 · 대화에서 꺼낸다 — 다시 부를 때(`isRetry`)도 처음과 같다.
+ */
+export interface InboundMessageHookEvent {
+    channel: ChannelType;
+    /** WhatsApp 이면 이 메시지가 들어온 경로. WhatsApp 이 아니면 null. */
+    provider: WhatsAppProvider | null;
+    channelConfigId: number | null;
+    clinicId: number | null;
+    tenantContext: Record<string, unknown>;
+    /** 받은 비즈니스 번호(`whatsapp:+<숫자>`) 등 채널 계정 식별자. 모르면 null. */
+    businessIdentifier: string | null;
+    /** 보낸 고객(`whatsapp:+<숫자>` · Instagram 사용자 id). */
+    contactIdentifier: string;
+    /** 본문. 미디어만 온 메시지면 null. */
+    text: string | null;
+    /** 템플릿 quick-reply · 인터랙티브 응답의 버튼 id(`metadata.buttonPayload`). 없으면 null. */
+    buttonPayload: string | null;
+    /** 버튼 제목(`metadata.buttonText`). 없으면 null. */
+    buttonText: string | null;
+    /** 저장된 메시지(공급사 메시지 id = `message.channelMessageId`). */
+    message: IMessage;
+    conversation: IConversation;
+    /** 이 메시지로 대화가 새로 생겼나. 다시 부를 때는 false. */
+    isNewConversation: boolean;
+    /** 앞선 시도가 실패해 재전송으로 다시 부르는 중이면 true. */
+    isRetry: boolean;
+}
+/** 상태 콜백 훅 이벤트(AXRND-501). */
+export interface MessageStatusHookEvent {
+    channel: ChannelType;
+    /** WhatsApp 이면 이 상태가 들어온 경로. WhatsApp 이 아니면 null. */
+    provider: WhatsAppProvider | null;
+    /** 공급사 메시지 id(Twilio SID · Cloud API wamid). */
+    messageId: string;
+    status: MessageStatus;
+    errorCode: number | null;
+    errorMessage: string | null;
+    /** WhatsApp 오류 코드를 `classifyWhatsAppError` 로 나눈 값. 오류가 없거나 WhatsApp 이 아니면 null. */
+    errorCategory: WhatsAppErrorCategory | null;
+    /** 상태를 반영한 메시지. 우리 저장소에 없는 메시지(다른 경로로 보낸 알림 등)거나 조회가 실패하면 null. */
+    message: IMessage | null;
+    businessIdentifier: string | null;
+    contactIdentifier: string | null;
+}
 //# sourceMappingURL=omnichannel-options.interface.d.ts.map
