@@ -17,6 +17,7 @@ import {
   OMNICHANNEL_MODULE_OPTIONS,
   type OmnichannelModuleOptions,
 } from '../interfaces';
+import { maskIdentifier } from '../utils/redact';
 
 const { AccessToken } = jwt;
 const { ChatGrant } = AccessToken;
@@ -202,7 +203,8 @@ export class WhatsAppAdapter implements ChannelAdapter {
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      const errorCode = (error as any)?.code ?? (error as any)?.status;
+      const { code, status } = (error ?? {}) as { code?: unknown; status?: unknown };
+      const errorCode = code ?? status;
       if (errorCode) {
         this.logger.error(`Twilio error code: ${errorCode}`);
       }
@@ -210,6 +212,8 @@ export class WhatsAppAdapter implements ChannelAdapter {
       return {
         success: false,
         error: errorMessage,
+        // HTTP status(400 · 429)는 공급사 코드가 아니라 싣지 않는다 — 분류(classifyWhatsAppError)가 틀어진다.
+        ...(typeof code === 'number' ? { errorCode: code } : {}),
       };
     }
   }
@@ -291,13 +295,15 @@ export class WhatsAppAdapter implements ChannelAdapter {
     } catch (error) {
       const twilioCode = (error as any)?.code;
       const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      // 변수 값(고객 이름 · 예약 시각 등)은 로그에 남기지 않는다 — 키만 남긴다.
       this.logger.error(
-        `Failed to send WhatsApp template message [contentSid=${templateId}, variables=${JSON.stringify(variables)}, twilioCode=${twilioCode}]`,
+        `Failed to send WhatsApp template message [contentSid=${templateId}, variableKeys=${Object.keys(variables).join(',')}, twilioCode=${twilioCode}]`,
         error,
       );
       return {
         success: false,
         error: twilioCode ? `[${twilioCode}] ${errorMessage}` : errorMessage,
+        ...(typeof twilioCode === 'number' ? { errorCode: twilioCode } : {}),
       };
     }
   }
@@ -315,7 +321,10 @@ export class WhatsAppAdapter implements ChannelAdapter {
         return this.parseMessagingApiPayload(twilioPayload);
       }
 
-      this.logger.warn('Unknown Twilio webhook format', { payload });
+      // 본문에는 고객 번호 · 메시지가 있다 — 키 이름만 남긴다.
+      this.logger.warn(
+        `Unknown Twilio webhook format (keys: ${Object.keys((payload as object) ?? {}).join(',')})`,
+      );
       return null;
     } catch (error) {
       this.logger.error('Failed to parse Twilio webhook payload', error);
@@ -503,9 +512,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
     // Extract contact name from ProfileName (WhatsApp) or use identifier
     const senderName = twilioPayload.ProfileName ?? from;
 
-    this.logger.log(
-      `Parsed Messaging API webhook: ${messageSid} from ${from} (${senderName})`,
-    );
+    this.logger.log(`Parsed Messaging API webhook: ${messageSid} from ${maskIdentifier(from)}`);
 
     // Extract reply context from Twilio webhook (OriginalRepliedMessageSid)
     const replyToExternalId = twilioPayload.OriginalRepliedMessageSid ?? undefined;
@@ -717,7 +724,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
       }
 
       this.logger.log(
-        `Fetched ${normalized.length} messages via Messaging API for ${customerNumber}`,
+        `Fetched ${normalized.length} messages via Messaging API for ${maskIdentifier(customerNumber)}`,
       );
 
       return normalized;

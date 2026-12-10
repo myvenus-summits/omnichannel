@@ -20,6 +20,17 @@ const twilio_1 = require("twilio");
 const webhook_service_1 = require("../services/webhook.service");
 const dto_1 = require("../dto");
 const interfaces_1 = require("../interfaces");
+const signature_1 = require("../providers/whatsapp-cloud/signature");
+const redact_1 = require("../utils/redact");
+/**
+ * Meta 웹훅 실패 응답. 예외를 던지지 않고 상태 코드만 정한다 — 던지면 호스트 전역 예외 필터가 받아
+ * 요청 body(고객 DM 원문 · 번호)를 오류 알림(Slack 등)에 싣고, Meta 재전송마다 같은 알림이 반복된다.
+ * 실패는 이 컨트롤러가 body 없이 로그로 남긴다.
+ */
+function reject(res, status, message) {
+    res.status(status);
+    return message;
+}
 let WebhookController = WebhookController_1 = class WebhookController {
     options;
     webhookService;
@@ -64,14 +75,59 @@ let WebhookController = WebhookController_1 = class WebhookController {
         }
         throw new common_1.BadRequestException('Verification failed');
     }
-    handleMeta(payload) {
+    async handleMeta(payload, res) {
         this.logger.log('Received Meta webhook');
-        // Meta 에는 처리를 기다리지 않고 바로 200 을 준다. 대신 처리 실패는 여기서 반드시 잡는다.
-        // 예전에는 await 없는 호출을 try/catch 로 감싸 비동기 실패를 못 잡았고, 그 rejection 이
-        // unhandled 로 새어 서버 프로세스가 종료됐다(DEV-236: 12-09 myderma prod 약 2분 503).
-        void this.webhookService.handleMetaWebhook(payload).catch((error) => {
-            this.logger.error('Failed to process Meta webhook', error instanceof Error ? error.stack ?? error.message : String(error));
-        });
+        // 저장을 마친 뒤에 200 을 준다(AXRND-188). 예전처럼 먼저 200 을 주면 저장이 실패한 메시지를 Meta 가
+        // 다시 보내지 않아 그대로 사라진다. 실패는 500 으로 돌려 Meta 가 다시 보내게 한다 — 이미 저장된
+        // 메시지는 메시지 id 로 건너뛰므로 다시 받아도 안전하다.
+        // 실패는 반드시 여기서 잡는다. 잡지 않으면 unhandled rejection 으로 서버 프로세스가 종료된다
+        // (DEV-236: 12-09 myderma prod 약 2분 503).
+        try {
+            await this.webhookService.handleMetaWebhook(payload);
+        }
+        catch (error) {
+            this.logger.error('Failed to process Meta webhook', errorText(error));
+            return reject(res, common_1.HttpStatus.INTERNAL_SERVER_ERROR, 'Processing failed');
+        }
+        return 'EVENT_RECEIVED';
+    }
+    verifyWhatsAppCloud(query, res) {
+        const challenge = (0, signature_1.answerHubChallenge)(query, this.options?.whatsappCloud?.webhookVerifyToken);
+        if (challenge === null) {
+            this.logger.warn('WhatsApp Cloud webhook verification failed');
+            return reject(res, common_1.HttpStatus.FORBIDDEN, 'Verification failed');
+        }
+        return challenge;
+    }
+    /**
+     * WhatsApp Cloud API 웹훅(AXRND-188).
+     *
+     * 서명은 호스트 미들웨어에 맡기지 않고 여기서 검증한다 — 서비스마다 미들웨어 동작이 달라(MD 는 실패해도
+     * 통과, MD-793) 고객 메시지를 위조해 넣을 수 있는 경로가 생긴다.
+     *
+     * - 앱 시크릿 · rawBody 가 없으면 **500**: 우리 설정 문제다. Meta 가 다시 보내므로 고치면 메시지가 들어온다.
+     * - 서명이 없거나 틀리면 **401**.
+     * - 처리 실패는 **500**: Meta 가 요청 전체를 다시 보낸다(최대 7일).
+     */
+    async handleWhatsAppCloud(req, payload, res) {
+        const appSecret = this.options?.whatsappCloud?.appSecret;
+        const rawBody = req.rawBody;
+        if (!appSecret || !Buffer.isBuffer(rawBody)) {
+            this.logger.error(`WhatsApp Cloud 웹훅을 검증할 수 없다: ${!appSecret ? 'whatsappCloud.appSecret 미설정' : 'rawBody 없음(NestFactory.create 에 rawBody: true 필요)'}`);
+            return reject(res, common_1.HttpStatus.INTERNAL_SERVER_ERROR, 'Webhook verification is not configured');
+        }
+        const reason = (0, signature_1.signatureFailureReason)(rawBody, req.headers['x-hub-signature-256'], appSecret);
+        if (reason) {
+            this.logger.warn(`Invalid WhatsApp Cloud webhook signature: ${reason}`);
+            return reject(res, common_1.HttpStatus.UNAUTHORIZED, 'Invalid signature');
+        }
+        try {
+            await this.webhookService.handleWhatsAppCloudWebhook(payload);
+        }
+        catch (error) {
+            this.logger.error('Failed to process WhatsApp Cloud webhook', errorText(error));
+            return reject(res, common_1.HttpStatus.INTERNAL_SERVER_ERROR, 'Processing failed');
+        }
         return 'EVENT_RECEIVED';
     }
     async handleTwilioStatus(req, payload) {
@@ -109,7 +165,7 @@ let WebhookController = WebhookController_1 = class WebhookController {
                     }
                 }
                 catch (e) {
-                    this.logger.warn(`Failed to resolve channel for ${id}: ${e}`);
+                    this.logger.warn(`Failed to resolve channel for ${(0, redact_1.maskIdentifier)(id)}: ${e}`);
                 }
             }
         }
@@ -156,11 +212,36 @@ __decorate([
     (0, common_1.HttpCode)(common_1.HttpStatus.OK),
     (0, swagger_1.ApiOperation)({ summary: 'Meta Webhook 수신 (Instagram/Messenger)' }),
     (0, swagger_1.ApiResponse)({ status: 200, description: 'Webhook 처리 완료' }),
+    (0, swagger_1.ApiResponse)({ status: 500, description: '처리 실패 — Meta 가 다시 보낸다' }),
     __param(0, (0, common_1.Body)()),
+    __param(1, (0, common_1.Res)({ passthrough: true })),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:paramtypes", [Object, Object]),
+    __metadata("design:returntype", Promise)
 ], WebhookController.prototype, "handleMeta", null);
+__decorate([
+    (0, common_1.Get)('whatsapp-cloud'),
+    (0, common_1.Header)('Content-Type', 'text/plain'),
+    (0, swagger_1.ApiOperation)({ summary: 'WhatsApp Cloud API 웹훅 등록 검증 (GET)' }),
+    (0, swagger_1.ApiResponse)({ status: 200, description: 'Challenge 반환' }),
+    (0, swagger_1.ApiResponse)({ status: 403, description: '검증 실패' }),
+    __param(0, (0, common_1.Query)()),
+    __param(1, (0, common_1.Res)({ passthrough: true })),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, Object]),
+    __metadata("design:returntype", void 0)
+], WebhookController.prototype, "verifyWhatsAppCloud", null);
+__decorate([
+    (0, common_1.Post)('whatsapp-cloud'),
+    (0, common_1.HttpCode)(common_1.HttpStatus.OK),
+    (0, swagger_1.ApiExcludeEndpoint)(),
+    __param(0, (0, common_1.Req)()),
+    __param(1, (0, common_1.Body)()),
+    __param(2, (0, common_1.Res)({ passthrough: true })),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, Object, Object]),
+    __metadata("design:returntype", Promise)
+], WebhookController.prototype, "handleWhatsAppCloud", null);
 __decorate([
     (0, common_1.Post)('twilio/status'),
     (0, common_1.HttpCode)(common_1.HttpStatus.OK),
@@ -178,4 +259,7 @@ exports.WebhookController = WebhookController = WebhookController_1 = __decorate
     __param(0, (0, common_1.Inject)(interfaces_1.OMNICHANNEL_MODULE_OPTIONS)),
     __metadata("design:paramtypes", [Object, webhook_service_1.WebhookService])
 ], WebhookController);
+function errorText(error) {
+    return error instanceof Error ? error.stack ?? error.message : String(error);
+}
 //# sourceMappingURL=webhook.controller.js.map

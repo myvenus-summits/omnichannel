@@ -20,6 +20,10 @@ import {
   OMNICHANNEL_MODULE_OPTIONS,
   type OmnichannelModuleOptions,
 } from '../interfaces';
+import { maskIdentifier } from '../utils/redact';
+
+/** 프로필 조회 한 번의 상한. 두 번(직접 · 대화 참여자) 까지 부르므로 웹훅 응답은 최대 약 10초 늦어진다. */
+const PROFILE_LOOKUP_TIMEOUT_MS = 5_000;
 
 interface InstagramApiResponse {
   recipient_id?: string;
@@ -152,7 +156,7 @@ export class InstagramAdapter implements ChannelAdapter {
         };
       }
 
-      this.logger.log(`Message sent to Instagram user ${to} via ${endpointId}: ${result.message_id}`);
+      this.logger.log(`Message sent to Instagram user ${maskIdentifier(to)} via ${endpointId}: ${result.message_id}`);
 
       return {
         success: true,
@@ -229,7 +233,7 @@ export class InstagramAdapter implements ChannelAdapter {
         };
       }
 
-      this.logger.log(`Template message sent to ${to}: ${result.message_id}`);
+      this.logger.log(`Template message sent to ${maskIdentifier(to)}: ${result.message_id}`);
 
       return {
         success: true,
@@ -380,7 +384,7 @@ export class InstagramAdapter implements ChannelAdapter {
       if (convProfile) return convProfile;
     }
 
-    this.logger.warn(`Could not fetch profile for ${userId} via any method`);
+    this.logger.warn(`Could not fetch profile for ${maskIdentifier(userId)} via any method`);
     return null;
   }
 
@@ -399,14 +403,16 @@ export class InstagramAdapter implements ChannelAdapter {
     try {
       const url = `${this.igBaseUrl}/${this.apiVersion}/${userId}?fields=name,username,profile_pic`;
 
+      // 웹훅 응답(저장 뒤 200) 경로 위에 있다 — 시간 제한 없이 매달리면 Meta 응답이 늦어진다.
       const response = await fetch(url, {
         headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(PROFILE_LOOKUP_TIMEOUT_MS),
       });
 
       if (!response.ok) {
         const errorBody = await response.text();
         this.logger.warn(
-          `Direct profile lookup failed for ${userId} (HTTP ${response.status}), trying conversations API. Body: ${errorBody}`,
+          `Direct profile lookup failed for ${maskIdentifier(userId)} (HTTP ${response.status}), trying conversations API. Body: ${errorBody}`,
         );
         return null;
       }
@@ -429,7 +435,7 @@ export class InstagramAdapter implements ChannelAdapter {
         profile_picture_url: data.profile_pic,
       };
     } catch (error) {
-      this.logger.error(`Direct profile lookup error for ${userId}`, error);
+      this.logger.error(`Direct profile lookup error for ${maskIdentifier(userId)}`, error);
       return null;
     }
   }
@@ -455,12 +461,13 @@ export class InstagramAdapter implements ChannelAdapter {
 
       const response = await fetch(url, {
         headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(PROFILE_LOOKUP_TIMEOUT_MS),
       });
 
       if (!response.ok) {
         const errorBody = await response.text();
         this.logger.warn(
-          `Conversation participant lookup failed for ${userId} (HTTP ${response.status}): ${errorBody}`,
+          `Conversation participant lookup failed for ${maskIdentifier(userId)} (HTTP ${response.status}): ${errorBody}`,
         );
         return null;
       }
@@ -831,7 +838,7 @@ export class InstagramAdapter implements ChannelAdapter {
 
         while (nextUrl && pageCount < maxPages) {
           pageCount++;
-          this.logger.log(`Fetching messages page ${pageCount} for user ${userId}`);
+          this.logger.log(`Fetching messages page ${pageCount} for user ${maskIdentifier(userId)}`);
 
           const pageResponse = await fetch(nextUrl, {
             headers: { Authorization: `Bearer ${resolved.accessToken}` },
@@ -890,7 +897,7 @@ export class InstagramAdapter implements ChannelAdapter {
       }
 
       const status = truncated ? '(truncated due to API error)' : '';
-      this.logger.log(`Fetched ${messages.length} messages from Instagram for user ${userId} ${status}`);
+      this.logger.log(`Fetched ${messages.length} messages from Instagram for user ${maskIdentifier(userId)} ${status}`);
       return messages;
     } catch (error) {
       this.logger.error('Failed to fetch Instagram conversation messages', error);

@@ -1,0 +1,366 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.isWhatsAppCloudPayload = isWhatsAppCloudPayload;
+exports.toWhatsAppAddress = toWhatsAppAddress;
+exports.parseWhatsAppCloudWebhook = parseWhatsAppCloudWebhook;
+function isWhatsAppCloudPayload(payload) {
+    return (typeof payload === 'object' &&
+        payload !== null &&
+        payload.object === 'whatsapp_business_account');
+}
+/** `wa_id` · 표시 번호 → `whatsapp:+<숫자>`. 숫자가 없으면 `null`. */
+function toWhatsAppAddress(value) {
+    if (typeof value !== 'string')
+        return null;
+    const digits = value.replace(/\D/g, '');
+    return digits ? `whatsapp:+${digits}` : null;
+}
+function parseWhatsAppCloudWebhook(payload) {
+    const result = { events: [], skipped: [] };
+    if (!isWhatsAppCloudPayload(payload)) {
+        result.skipped.push({ reason: 'whatsapp_business_account 가 아님' });
+        return result;
+    }
+    for (const entry of arrayOf(payload.entry)) {
+        for (const change of arrayOf(entry.changes)) {
+            const { field, value } = (change ?? {});
+            // 라우팅(standby · messaging_handovers) · 템플릿 · 계정 웹훅은 이번 범위가 아니다(AXRND-188 첫 PR).
+            if (field !== 'messages') {
+                result.skipped.push({ reason: '처리하지 않는 field', field: String(field) });
+                continue;
+            }
+            if (typeof value !== 'object' || value === null)
+                continue;
+            parseMessagesValue(value, result);
+        }
+    }
+    return result;
+}
+function parseMessagesValue(value, result) {
+    const phoneNumberId = typeof value.metadata?.phone_number_id === 'string' ? value.metadata.phone_number_id : null;
+    const businessAddress = toWhatsAppAddress(value.metadata?.display_phone_number);
+    const names = contactNamesOf(value.contacts);
+    for (const raw of arrayOf(value.messages)) {
+        const parsed = parseInbound(raw, businessAddress, phoneNumberId, names);
+        if ('skip' in parsed) {
+            result.skipped.push(parsed.skip);
+        }
+        else {
+            result.events.push({ event: parsed.event, phoneNumberId });
+        }
+    }
+    for (const raw of arrayOf(value.statuses)) {
+        const event = parseStatus(raw);
+        if (event) {
+            result.events.push({ event, phoneNumberId });
+        }
+        else {
+            result.skipped.push({ reason: '읽을 수 없는 상태', messageType: statusName(raw) });
+        }
+    }
+}
+function parseInbound(raw, businessAddress, phoneNumberId, names) {
+    if (typeof raw !== 'object' || raw === null)
+        return { skip: { reason: '메시지 항목이 객체가 아님' } };
+    const record = raw;
+    const messageType = typeof record.type === 'string' ? record.type : 'unknown';
+    const id = nonEmpty(record.id);
+    if (!id)
+        return { skip: { reason: '메시지 id 없음', messageType } };
+    // 사용자 이름(BSUID)만 있는 고객은 `from`(전화번호) 없이 올 수 있다. 필드 이름 · 모양은 아직 우리
+    // 번호에서 관측되지 않았다 — 추측해 저장하지 않고 건너뛰어 로그로 모양을 먼저 본다.
+    const contact = toWhatsAppAddress(record.from);
+    if (!contact)
+        return { skip: { reason: 'from(전화번호) 없음 — BSUID 전용 고객일 수 있음', messageType } };
+    const timestamp = epochSecondsToDate(record.timestamp) ?? new Date();
+    const contactName = names.get(contact);
+    const base = {
+        channelConversationId: contact,
+        contactIdentifier: contact,
+        ...(businessAddress ? { channelAccountId: businessAddress } : {}),
+        ...(contactName ? { contactName } : {}),
+    };
+    if (messageType === 'reaction') {
+        const target = nonEmpty(record.reaction?.message_id);
+        if (!target)
+            return { skip: { reason: '반응 대상 id 없음', messageType } };
+        const emoji = typeof record.reaction?.emoji === 'string' ? record.reaction.emoji : '';
+        return {
+            event: {
+                type: 'reaction',
+                ...base,
+                // 반응을 지우면 emoji 가 빈 값으로 온다.
+                reaction: { targetMessageId: target, emoji, action: emoji ? 'react' : 'unreact' },
+            },
+        };
+    }
+    const content = contentOf(record, messageType);
+    const referral = referralOf(record.referral);
+    const replyTo = nonEmpty(record.context?.id);
+    const message = {
+        channelMessageId: id,
+        direction: 'inbound',
+        senderName: contactName ?? contact,
+        contentType: content.contentType,
+        ...(content.text !== undefined ? { contentText: content.text } : {}),
+        ...(content.mediaRef ? { mediaRef: content.mediaRef } : {}),
+        ...(replyTo ? { replyToExternalId: replyTo } : {}),
+        timestamp,
+        metadata: {
+            provider: 'meta_cloud',
+            ...(phoneNumberId ? { phoneNumberId } : {}),
+            waId: contact.replace(/^whatsapp:\+/, ''),
+            messageType,
+            ...content.metadata,
+            ...(referral ? { referral } : {}),
+            ...(record.context?.forwarded === true ? { forwarded: true } : {}),
+            ...(record.context?.frequently_forwarded === true ? { frequentlyForwarded: true } : {}),
+            ...(Array.isArray(record.errors) && record.errors.length > 0
+                ? { errors: errorCodesOf(record.errors) }
+                : {}),
+        },
+    };
+    return { event: { type: 'message', ...base, message } };
+}
+function contentOf(record, messageType) {
+    switch (messageType) {
+        case 'text':
+            return {
+                contentType: 'text',
+                ...textOf(typeof record.text?.body === 'string' ? record.text.body : undefined),
+                metadata: {},
+            };
+        // 템플릿 quick-reply 탭. Twilio 경로와 같은 키(buttonPayload · buttonText)로 남긴다 — 소비처가 이
+        // 값으로 분기한다(MV-497). 발송 때 payload 를 싣지 않으면 Meta 는 payload 에 버튼 문구를 넣는다.
+        case 'button': {
+            const text = typeof record.button?.text === 'string' ? record.button.text : undefined;
+            const payload = typeof record.button?.payload === 'string' ? record.button.payload : undefined;
+            return {
+                contentType: 'text',
+                ...textOf(text),
+                metadata: {
+                    ...(payload !== undefined ? { buttonPayload: payload } : {}),
+                    ...(text !== undefined ? { buttonText: text } : {}),
+                },
+            };
+        }
+        // 인터랙티브 메시지 응답. 버튼과 목록이 다른 키로 온다.
+        case 'interactive': {
+            const reply = record.interactive?.button_reply ?? record.interactive?.list_reply;
+            const title = typeof reply?.title === 'string' ? reply.title : undefined;
+            const replyId = typeof reply?.id === 'string' ? reply.id : undefined;
+            const description = record.interactive?.list_reply?.description;
+            return {
+                contentType: 'text',
+                ...textOf(title),
+                metadata: {
+                    ...(replyId !== undefined ? { buttonPayload: replyId } : {}),
+                    ...(title !== undefined ? { buttonText: title } : {}),
+                    ...(typeof description === 'string' ? { listReplyDescription: description } : {}),
+                },
+            };
+        }
+        case 'image':
+            return mediaContent('image', record.image);
+        case 'sticker':
+            return mediaContent('image', record.sticker, { sticker: true });
+        case 'video':
+            return mediaContent('video', record.video);
+        case 'audio':
+            return mediaContent('audio', record.audio, record.audio?.voice === true ? { voice: true } : {});
+        case 'document': {
+            const fileName = typeof record.document?.filename === 'string' ? record.document.filename : undefined;
+            return mediaContent('file', record.document, {}, fileName);
+        }
+        case 'location': {
+            const loc = record.location ?? {};
+            const label = [loc.name, loc.address].filter((v) => typeof v === 'string' && v !== '');
+            const coords = typeof loc.latitude === 'number' && typeof loc.longitude === 'number'
+                ? `${loc.latitude},${loc.longitude}`
+                : null;
+            const text = [...label, coords].filter((v) => !!v).join(' · ');
+            return {
+                contentType: 'text',
+                ...textOf(text || undefined),
+                metadata: {
+                    location: {
+                        ...(typeof loc.latitude === 'number' ? { latitude: loc.latitude } : {}),
+                        ...(typeof loc.longitude === 'number' ? { longitude: loc.longitude } : {}),
+                        ...(typeof loc.name === 'string' ? { name: loc.name } : {}),
+                        ...(typeof loc.address === 'string' ? { address: loc.address } : {}),
+                    },
+                },
+            };
+        }
+        // 연락처 공유. Twilio 는 vCard 파일로 주고 호스트 변환 훅이 contactName · contactPhone 으로 풀었다.
+        // Cloud API 는 구조화된 값을 주므로 같은 키로 바로 채운다.
+        case 'contacts': {
+            const first = arrayOf(record.contacts)[0];
+            const contactName = typeof first?.name?.formatted_name === 'string' ? first.name.formatted_name : undefined;
+            const phone = first?.phones?.find((p) => typeof p?.phone === 'string')?.phone;
+            return {
+                contentType: 'contact',
+                ...textOf(contactName),
+                metadata: {
+                    ...(contactName !== undefined ? { contactName } : {}),
+                    // 카드 원본(주소 · 이메일 · 회사 등)은 저장하지 않는다 — 메시지 metadata 는 화면 소켓으로도 나간다.
+                    ...(phone !== undefined ? { contactPhone: phone } : {}),
+                },
+            };
+        }
+        // unsupported · system · order · request_welcome 등. 본문 없이 종류만 남긴다.
+        default:
+            return { contentType: 'text', metadata: { unsupportedType: messageType } };
+    }
+}
+function mediaContent(contentType, media, extra = {}, fileName) {
+    const id = nonEmpty(media?.id);
+    const mimeType = typeof media?.mime_type === 'string' ? media.mime_type : undefined;
+    const caption = typeof media?.caption === 'string' && media.caption !== '' ? media.caption : undefined;
+    return {
+        contentType,
+        ...(caption !== undefined ? { text: caption } : {}),
+        ...(id
+            ? {
+                mediaRef: {
+                    id,
+                    ...(mimeType ? { mimeType } : {}),
+                    ...(fileName ? { fileName } : {}),
+                },
+            }
+            : {}),
+        metadata: {
+            ...(id ? { mediaId: id } : {}),
+            ...(mimeType ? { mimeType } : {}),
+            ...(fileName ? { fileName } : {}),
+            ...extra,
+        },
+    };
+}
+/**
+ * Click-to-WhatsApp 광고 referral → Twilio 경로와 같은 `CtwaReferral` 모양. 광고 귀속(CAPI · 시트)이
+ * 이 객체를 읽으므로 공급사가 바뀌어도 키가 같아야 한다.
+ */
+function referralOf(raw) {
+    if (!raw || typeof raw !== 'object')
+        return undefined;
+    const pick = (key) => {
+        const value = raw[key];
+        return typeof value === 'string' && value !== '' ? value : undefined;
+    };
+    const entries = [
+        ['ctwaClid', pick('ctwa_clid')],
+        ['sourceId', pick('source_id')],
+        ['sourceType', pick('source_type')],
+        ['sourceUrl', pick('source_url')],
+        ['headline', pick('headline')],
+        ['body', pick('body')],
+        ['mediaContentType', pick('media_type')],
+        ['mediaUrl', pick('image_url') ?? pick('video_url')],
+    ];
+    const referral = {};
+    for (const [key, value] of entries) {
+        if (value !== undefined)
+            referral[key] = value;
+    }
+    return Object.keys(referral).length > 0 ? referral : undefined;
+}
+/**
+ * 발신자 이름은 메시지 항목이 아니라 같은 `value` 의 `contacts[]` 에 온다. `wa_id` 로 짝짓는다 — 배열
+ * 위치로 짝지으면 틀린 이름이 저장되고, 대화 이름은 한번 채우면 덮지 않으므로 영구히 남는다.
+ */
+function contactNamesOf(contacts) {
+    const names = new Map();
+    for (const contact of arrayOf(contacts)) {
+        const { wa_id: waId, profile } = (contact ?? {});
+        const address = toWhatsAppAddress(waId);
+        const name = profile?.name;
+        if (address && typeof name === 'string' && name.trim() !== '' && !names.has(address)) {
+            names.set(address, name);
+        }
+    }
+    return names;
+}
+function parseStatus(raw) {
+    if (typeof raw !== 'object' || raw === null)
+        return null;
+    const record = raw;
+    const id = nonEmpty(record.id);
+    const status = mapStatus(record.status);
+    if (!id || !status)
+        return null;
+    const error = firstError(record.errors);
+    const recipient = toWhatsAppAddress(record.recipient_id) ?? '';
+    return {
+        type: 'status_update',
+        channelConversationId: recipient,
+        contactIdentifier: recipient,
+        status: {
+            messageId: id,
+            status,
+            ...(error?.code !== undefined ? { errorCode: error.code } : {}),
+            ...(error?.message ? { errorMessage: error.message } : {}),
+        },
+    };
+}
+/**
+ * Meta 상태 → 내부 상태. 모르는 값(`deleted` · `warning` 등)은 `null` 로 건너뛴다 — `sent` 로 접으면
+ * 이미 `read` 인 메시지를 되돌린다.
+ */
+function mapStatus(raw) {
+    switch (raw) {
+        case 'sent':
+            return 'sent';
+        case 'delivered':
+            return 'delivered';
+        case 'read':
+            return 'read';
+        case 'failed':
+            return 'failed';
+        default:
+            return null;
+    }
+}
+function statusName(raw) {
+    const status = raw?.status;
+    return typeof status === 'string' ? status : undefined;
+}
+function firstError(errors) {
+    const first = arrayOf(errors)[0];
+    if (!first)
+        return null;
+    const code = typeof first.code === 'number' ? first.code : Number(first.code);
+    const parts = [first.title ?? first.message, first.error_data?.details].filter((v) => typeof v === 'string' && v !== '');
+    return {
+        ...(Number.isFinite(code) ? { code } : {}),
+        ...(parts.length > 0 ? { message: parts.join(' — ') } : {}),
+    };
+}
+function errorCodesOf(errors) {
+    return errors
+        .map((e) => e?.code)
+        .filter((c) => typeof c === 'number' || typeof c === 'string');
+}
+// ---------------------------------------------------------------------------
+// 공통
+// ---------------------------------------------------------------------------
+function arrayOf(value) {
+    return Array.isArray(value) ? value : [];
+}
+function nonEmpty(value) {
+    return typeof value === 'string' && value.trim() !== '' ? value : null;
+}
+function textOf(value) {
+    return value !== undefined && value !== '' ? { text: value } : {};
+}
+/** Meta 타임스탬프는 **초** 단위 epoch 문자열이다(밀리초로 읽으면 1970년이 된다). */
+function epochSecondsToDate(value) {
+    if (typeof value !== 'string' && typeof value !== 'number')
+        return null;
+    const seconds = Number(value);
+    if (!Number.isFinite(seconds) || seconds <= 0)
+        return null;
+    const date = new Date(seconds * 1000);
+    return Number.isNaN(date.getTime()) ? null : date;
+}
+//# sourceMappingURL=webhook-parser.js.map

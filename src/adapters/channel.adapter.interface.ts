@@ -4,8 +4,9 @@ import type {
   NormalizedWebhookEvent,
   NormalizedMessage,
   ChannelType,
+  WhatsAppProvider,
 } from '../types';
-import type { TwilioConfig, MetaConfig } from '../interfaces';
+import type { TwilioConfig, MetaConfig, WhatsAppCloudConfig } from '../interfaces';
 
 /**
  * 어댑터에 전달할 credentials override
@@ -15,6 +16,10 @@ import type { TwilioConfig, MetaConfig } from '../interfaces';
 export interface AdapterCredentialsOverride {
   twilio?: TwilioConfig;
   meta?: MetaConfig;
+  /** @since 1.11.0 */
+  whatsappCloud?: WhatsAppCloudConfig;
+  /** 이 채널의 WhatsApp 공급사 — `MessageService` 가 어댑터를 고를 때 쓴다. 없으면 `twilio`. @since 1.11.0 */
+  whatsappProvider?: WhatsAppProvider;
 }
 
 /**

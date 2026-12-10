@@ -1,4 +1,5 @@
 import { Injectable, Logger, NotFoundException, Inject, Optional } from '@nestjs/common';
+import { maskIdentifier } from '../utils/redact';
 import { WhatsAppAdapter } from '../adapters/whatsapp.adapter';
 import type {
   IMessageTemplate,
@@ -164,7 +165,7 @@ export class TemplateService {
       throw new Error(`Failed to send template: ${result.error}`);
     }
 
-    this.logger.log(`Template #${templateId} sent to ${data.recipientIdentifier}`);
+    this.logger.log(`Template #${templateId} sent to ${maskIdentifier(data.recipientIdentifier)}`);
 
     return history;
   }

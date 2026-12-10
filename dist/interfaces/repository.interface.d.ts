@@ -80,6 +80,16 @@ export interface IMessageRepository {
     }): Promise<void>;
     findOutboundBeforeTimestamp?(conversationId: number, timestamp: Date): Promise<IMessage[]>;
     updateMetadata?(messageId: number, metadata: Record<string, unknown>): Promise<void>;
+    /**
+     * 메시지의 공급사 id 를 바꾼다 — 재발송이 새 id 를 받았을 때 쓴다. 구현하지 않으면 재발송한 메시지의
+     * 이후 상태 콜백이 기록되지 않는다(경고 로그만 남는다).
+     *
+     * 호스트가 이 id 를 다른 표에 사본으로 들고 FK 없이 맞춰 보는 곳(발송 이력 · 대량 발송 수신자 ·
+     * 알림 기록 등)이 있으면 같은 트랜잭션에서 함께 옮긴다. 이 메시지 행만 바꾸면 그 표는 옛 id 를 들고
+     * 있어 재발송한 메시지를 더는 찾지 못한다.
+     * @since 1.11.0
+     */
+    updateChannelMessageId?(messageId: number, channelMessageId: string): Promise<void>;
     deleteByConversation?(conversationId: number): Promise<number>;
 }
 /**

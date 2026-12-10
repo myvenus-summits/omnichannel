@@ -1,0 +1,33 @@
+import type { NormalizedWebhookEvent } from '../../types';
+/**
+ * WhatsApp Cloud API 웹훅(`object: whatsapp_business_account`) → 정규화 이벤트.
+ *
+ * 한 요청에 번호 여러 개 · 메시지와 상태가 같이 실려 올 수 있다(`entry[].changes[].value.messages` ·
+ * `.statuses`). 하나만 읽으면 나머지가 조용히 사라지므로 전부 돌려준다.
+ *
+ * ## 식별자는 Twilio 경로와 같은 모양으로 만든다
+ *
+ * Twilio 는 고객을 `whatsapp:+<E164>` 로 준다. Cloud API 는 `+` 없는 숫자열(`wa_id`)을 준다. 그대로
+ * 흘리면 같은 고객이 공급사를 바꾸는 순간 새 대화가 된다. 그래서 대화 id · 연락처 · 비즈니스 번호를 모두
+ * `whatsapp:+<숫자>` 로 접는다 — 번호를 전환해도 기존 대화가 이어진다.
+ */
+export interface CloudWebhookEvent {
+    event: NormalizedWebhookEvent;
+    /** 이 이벤트를 받은 우리 번호의 Cloud API id(`metadata.phone_number_id`). */
+    phoneNumberId: string | null;
+}
+/** 정규화하지 못하고 건너뛴 항목. 로그용이라 고객 정보를 싣지 않는다. */
+export interface SkippedCloudItem {
+    reason: string;
+    field?: string;
+    messageType?: string;
+}
+export interface CloudWebhookParseResult {
+    events: CloudWebhookEvent[];
+    skipped: SkippedCloudItem[];
+}
+export declare function isWhatsAppCloudPayload(payload: unknown): boolean;
+/** `wa_id` · 표시 번호 → `whatsapp:+<숫자>`. 숫자가 없으면 `null`. */
+export declare function toWhatsAppAddress(value: unknown): string | null;
+export declare function parseWhatsAppCloudWebhook(payload: unknown): CloudWebhookParseResult;
+//# sourceMappingURL=webhook-parser.d.ts.map

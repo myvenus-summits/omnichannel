@@ -1,0 +1,238 @@
+import { Logger } from '@nestjs/common';
+import { WhatsAppCloudAdapter } from './whatsapp-cloud.adapter';
+import type { OmnichannelModuleOptions } from '../interfaces';
+
+const okSend = (id = 'wamid.OUT1') =>
+  new Response(JSON.stringify({ messaging_product: 'whatsapp', contacts: [{ input: '1', wa_id: '1' }], messages: [{ id }] }), {
+    status: 200,
+  });
+
+const graphError = (code: number, message: string, details?: string, status = 400) =>
+  new Response(
+    JSON.stringify({ error: { code, message, type: 'OAuthException', ...(details ? { error_data: { details } } : {}) } }),
+    { status },
+  );
+
+describe('WhatsAppCloudAdapter', () => {
+  let fetchSpy: jest.SpyInstance;
+  let errorSpy: jest.SpyInstance;
+
+  const moduleOptions = {
+    whatsappCloud: { accessToken: 'module-token', appSecret: 's', graphApiVersion: 'v21.0' },
+  } as OmnichannelModuleOptions;
+  const channel = { whatsappProvider: 'meta_cloud' as const, whatsappCloud: { phoneNumberId: '106540352242922' } };
+
+  const sentBody = () => JSON.parse(fetchSpy.mock.calls[0][1].body as string);
+
+  beforeEach(() => {
+    fetchSpy = jest.spyOn(globalThis, 'fetch');
+    errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  describe('sendMessage', () => {
+    it('번호 id 로 보내고 wamid 를 돌려준다 — 모듈 토큰 + 채널 번호 id 를 합친다', async () => {
+      fetchSpy.mockResolvedValueOnce(okSend('wamid.HBg1'));
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+
+      const result = await adapter.sendMessage('whatsapp:+12025550142', { type: 'text', text: 'Halo' }, channel);
+
+      expect(result).toEqual({ success: true, channelMessageId: 'wamid.HBg1' });
+      const [url, init] = fetchSpy.mock.calls[0];
+      expect(url).toBe('https://graph.facebook.com/v21.0/106540352242922/messages');
+      expect(init.method).toBe('POST');
+      expect(init.headers.authorization).toBe('Bearer module-token');
+      expect(sentBody()).toMatchObject({ to: '12025550142', type: 'text', text: { body: 'Halo' } });
+    });
+
+    it('채널 토큰이 모듈 토큰보다 우선하고, 빈 값은 덮지 않는다', async () => {
+      fetchSpy.mockResolvedValueOnce(okSend());
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+
+      await adapter.sendMessage('1', { type: 'text', text: 'x' }, {
+        whatsappCloud: { phoneNumberId: 'P', accessToken: 'channel-token', graphApiVersion: '' },
+      });
+
+      expect(fetchSpy.mock.calls[0][1].headers.authorization).toBe('Bearer channel-token');
+      expect(fetchSpy.mock.calls[0][0]).toBe('https://graph.facebook.com/v21.0/P/messages');
+    });
+
+    it('이미지 · 파일은 link 로 보낸다', async () => {
+      fetchSpy.mockResolvedValueOnce(okSend()).mockResolvedValueOnce(okSend());
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+
+      await adapter.sendMessage('1', { type: 'image', mediaUrl: 'https://cdn.example/a.jpg', text: 'cap' }, channel);
+      await adapter.sendMessage('1', { type: 'file', mediaUrl: 'https://cdn.example/b.pdf' }, channel);
+
+      expect(sentBody()).toMatchObject({ type: 'image', image: { link: 'https://cdn.example/a.jpg', caption: 'cap' } });
+      expect(JSON.parse(fetchSpy.mock.calls[1][1].body)).toMatchObject({
+        type: 'document',
+        document: { link: 'https://cdn.example/b.pdf', filename: 'b.pdf' },
+      });
+    });
+
+    it('messagingAccountId 가 설정되면 싣는다', async () => {
+      fetchSpy.mockResolvedValueOnce(okSend());
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+      await adapter.sendMessage('1', { type: 'text', text: 'x' }, {
+        whatsappCloud: { phoneNumberId: 'P', messagingAccountId: '555000' },
+      });
+      expect(sentBody().messaging_account_id).toBe('555000');
+    });
+
+    it('Graph 오류는 [코드] 메시지 — 상세 로 접고 errorCode 를 싣는다', async () => {
+      fetchSpy.mockResolvedValueOnce(
+        graphError(131047, 'Re-engagement message', 'Message failed to send because more than 24 hours have passed'),
+      );
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+
+      const result = await adapter.sendMessage('1', { type: 'text', text: 'x' }, channel);
+
+      expect(result).toEqual({
+        success: false,
+        error: '[131047] Re-engagement message — Message failed to send because more than 24 hours have passed',
+        errorCode: 131047,
+      });
+      expect(errorSpy).toHaveBeenCalled();
+    });
+
+    it('네트워크 실패도 던지지 않고 실패 결과로', async () => {
+      fetchSpy.mockRejectedValueOnce(new TypeError('fetch failed'));
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+      await expect(adapter.sendMessage('1', { type: 'text', text: 'x' }, channel)).resolves.toMatchObject({
+        success: false,
+        error: 'fetch failed',
+      });
+    });
+
+    it('응답에 메시지 id 가 없으면 실패로', async () => {
+      fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ messages: [] }), { status: 200 }));
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+      await expect(adapter.sendMessage('1', { type: 'text', text: 'x' }, channel)).resolves.toMatchObject({
+        success: false,
+      });
+    });
+
+    it('토큰 · 번호 id 가 없으면 Graph 를 부르지 않는다', async () => {
+      const adapter = new WhatsAppCloudAdapter(undefined);
+      await expect(adapter.sendMessage('1', { type: 'text', text: 'x' }, channel)).resolves.toMatchObject({
+        success: false,
+      });
+      await expect(new WhatsAppCloudAdapter(moduleOptions).sendMessage('1', { type: 'text', text: 'x' })).resolves.toMatchObject({
+        success: false,
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('수신자 · 본문이 비면 Graph 를 부르지 않는다', async () => {
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+      await expect(adapter.sendMessage('whatsapp:', { type: 'text', text: 'x' }, channel)).resolves.toMatchObject({ success: false });
+      await expect(adapter.sendMessage('1', { type: 'text', text: '' }, channel)).resolves.toMatchObject({ success: false });
+      await expect(adapter.sendMessage('1', { type: 'image' }, channel)).resolves.toMatchObject({ success: false });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('템플릿', () => {
+    it('sendTemplate: 이름 + 언어 + 번호 순서 인자', async () => {
+      fetchSpy.mockResolvedValueOnce(okSend('wamid.T1'));
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+
+      const result = await adapter.sendTemplate(
+        'whatsapp:+12025550142',
+        { name: 'booking_reminder', language: 'id' },
+        { '1': 'Budi', '2': '14:00' },
+        channel,
+      );
+
+      expect(result).toEqual({ success: true, channelMessageId: 'wamid.T1' });
+      expect(sentBody().template).toEqual({
+        name: 'booking_reminder',
+        language: { code: 'id' },
+        components: [{ type: 'body', parameters: [{ type: 'text', text: 'Budi' }, { type: 'text', text: '14:00' }] }],
+      });
+    });
+
+    it('실패 로그에 변수 값(고객 이름)을 남기지 않는다', async () => {
+      fetchSpy.mockResolvedValueOnce(graphError(132001, 'Template name does not exist in the translation'));
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+
+      await adapter.sendTemplate('1', { name: 'nope', language: 'id' }, { '1': 'Budi Santoso' }, channel);
+
+      expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('Budi Santoso');
+    });
+
+    it('sendTemplateMessage: cloud:<언어>:<이름> 만 받는다 — ContentSid 는 Graph 를 부르지 않고 거부', async () => {
+      fetchSpy.mockResolvedValueOnce(okSend());
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+
+      await expect(adapter.sendTemplateMessage('1', 'cloud:en_US:hello_world', {}, channel)).resolves.toMatchObject({
+        success: true,
+      });
+      expect(sentBody().template).toEqual({ name: 'hello_world', language: { code: 'en_US' } });
+
+      const rejected = await adapter.sendTemplateMessage('1', 'HX0123456789abcdef0123456789abcdef', {}, channel);
+      expect(rejected.success).toBe(false);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('이름 · 언어가 비면 거부', async () => {
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+      await expect(adapter.sendTemplate('1', { name: '', language: 'id' }, {}, channel)).resolves.toMatchObject({ success: false });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('수신 · 조회', () => {
+    it('parseWebhookEvents 는 메시지와 상태를 모두, parseWebhookPayload 는 첫 이벤트만', () => {
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+      const payload = {
+        object: 'whatsapp_business_account',
+        entry: [
+          {
+            changes: [
+              {
+                field: 'messages',
+                value: {
+                  metadata: { display_phone_number: '12125550100', phone_number_id: 'P' },
+                  messages: [{ from: '12025550142', id: 'wamid.IN', timestamp: '1765332000', type: 'text', text: { body: 'x' } }],
+                  statuses: [{ id: 'wamid.OUT', status: 'read', recipient_id: '12025550142' }],
+                },
+              },
+            ],
+          },
+        ],
+      };
+      expect(adapter.parseWebhookEvents(payload).events).toHaveLength(2);
+      expect(adapter.parseWebhookPayload(payload)?.type).toBe('message');
+      expect(adapter.parseWebhookPayload({ object: 'instagram' })).toBeNull();
+    });
+
+    it('fetchMessages 는 빈 배열 — Cloud API 에는 목록 조회가 없다', async () => {
+      await expect(new WhatsAppCloudAdapter(moduleOptions).fetchMessages()).resolves.toEqual([]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('downloadMedia: 토큰이 없으면 null', async () => {
+      await expect(new WhatsAppCloudAdapter(undefined).downloadMedia({ id: 'M' })).resolves.toBeNull();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('downloadMedia: 채널 토큰으로 두 번 부른다', async () => {
+      fetchSpy
+        .mockResolvedValueOnce(new Response(JSON.stringify({ url: 'https://lookaside.fbsbx.com/x', mime_type: 'image/png' })))
+        .mockResolvedValueOnce(new Response(new Uint8Array([1, 2]), { headers: { 'content-type': 'image/png' } }));
+
+      const media = await new WhatsAppCloudAdapter(moduleOptions).downloadMedia({ id: 'M' }, {
+        whatsappCloud: { accessToken: 'channel-token' },
+      });
+
+      expect(media).toEqual({ data: Buffer.from([1, 2]), mimeType: 'image/png' });
+      expect(fetchSpy.mock.calls[0][1].headers.authorization).toBe('Bearer channel-token');
+    });
+  });
+});

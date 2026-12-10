@@ -37,6 +37,8 @@ __exportStar(require("./services"), exports);
 __exportStar(require("./twilio"), exports);
 // Adapters
 __exportStar(require("./adapters"), exports);
+// Providers — Nest 에 기대지 않는 공급사 모듈(WhatsApp Cloud API · 오류 분류)
+__exportStar(require("./providers"), exports);
 // Gateways
 __exportStar(require("./gateways"), exports);
 // Controllers

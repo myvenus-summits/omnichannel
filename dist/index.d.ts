@@ -14,6 +14,7 @@ export * from './dto';
 export * from './services';
 export * from './twilio';
 export * from './adapters';
+export * from './providers';
 export * from './gateways';
 export * from './controllers';
 //# sourceMappingURL=index.d.ts.map

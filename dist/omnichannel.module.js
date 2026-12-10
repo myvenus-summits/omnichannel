@@ -12,6 +12,7 @@ const common_1 = require("@nestjs/common");
 // Adapters
 const whatsapp_adapter_1 = require("./adapters/whatsapp.adapter");
 const instagram_adapter_1 = require("./adapters/instagram.adapter");
+const whatsapp_cloud_adapter_1 = require("./adapters/whatsapp-cloud.adapter");
 // Gateways
 const gateways_1 = require("./gateways");
 // Services
@@ -85,6 +86,7 @@ let OmnichannelModule = OmnichannelModule_1 = class OmnichannelModule {
                 services_1.WebhookService,
                 services_1.QuickReplyService,
                 whatsapp_adapter_1.WhatsAppAdapter,
+                whatsapp_cloud_adapter_1.WhatsAppCloudAdapter,
                 instagram_adapter_1.InstagramAdapter,
                 ...(options.enableWebSocket !== false ? [gateways_1.OmnichannelGateway] : []),
             ],
@@ -191,6 +193,7 @@ let OmnichannelModule = OmnichannelModule_1 = class OmnichannelModule {
                     inject: [interfaces_1.OMNICHANNEL_MODULE_OPTIONS],
                 },
                 whatsapp_adapter_1.WhatsAppAdapter,
+                whatsapp_cloud_adapter_1.WhatsAppCloudAdapter,
                 instagram_adapter_1.InstagramAdapter,
                 gateways_1.OmnichannelGateway,
                 services_1.ConversationService,
@@ -224,6 +227,7 @@ let OmnichannelModule = OmnichannelModule_1 = class OmnichannelModule {
                 interfaces_1.MASTER_TEMPLATE_REPOSITORY,
                 interfaces_1.DEPLOYMENT_REPOSITORY,
                 whatsapp_adapter_1.WhatsAppAdapter,
+                whatsapp_cloud_adapter_1.WhatsAppCloudAdapter,
                 instagram_adapter_1.InstagramAdapter,
                 gateways_1.OmnichannelGateway,
             ],
@@ -262,6 +266,7 @@ let OmnichannelModule = OmnichannelModule_1 = class OmnichannelModule {
     static createProviders(options) {
         const providers = [
             whatsapp_adapter_1.WhatsAppAdapter,
+            whatsapp_cloud_adapter_1.WhatsAppCloudAdapter,
             instagram_adapter_1.InstagramAdapter,
             services_1.ConversationService,
             services_1.MessageService,

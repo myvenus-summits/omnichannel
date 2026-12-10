@@ -575,6 +575,25 @@ describe('InstagramAdapter', () => {
     });
   });
 
+  describe('fetchUserProfile', () => {
+    it('두 조회 모두 시간 제한을 걸고, 실패 로그에 사용자 id 를 그대로 남기지 않는다', async () => {
+      const { Logger } = await import('@nestjs/common');
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      mockFetch
+        .mockResolvedValueOnce({ ok: false, status: 400, text: async () => 'nope' })
+        .mockResolvedValueOnce({ ok: false, status: 400, text: async () => 'nope' });
+
+      await expect(adapter.fetchUserProfile('17841400000004321')).resolves.toBeNull();
+
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      for (const call of mockFetch.mock.calls) {
+        expect(call[1].signal).toBeInstanceOf(AbortSignal);
+      }
+      expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('17841400000004321');
+      warnSpy.mockRestore();
+    });
+  });
+
   describe('verifyWebhook', () => {
     it('should return true for valid verify token', () => {
       const result = adapter.verifyWebhook('my_verify_token');

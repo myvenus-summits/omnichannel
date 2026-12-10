@@ -1,0 +1,16 @@
+/**
+ * 로그용 식별자 가리기 — 고객 전화번호 · Instagram 사용자 id 를 로그에 그대로 남기지 않는다.
+ *
+ * 채널 접두어(`whatsapp:` 등)와 끝 4자리만 남긴다. 같은 고객의 로그 줄을 서로 잇는 데는 끝자리로 충분하고,
+ * 전체 값이 필요하면 메시지 · 대화 id 로 DB 에서 찾는다.
+ *
+ * - `whatsapp:+12025550142` → `whatsapp:+*******0142`
+ * - `17841400000000000` → `*************0000`
+ */
+export declare function maskIdentifier(value: string | null | undefined): string;
+/**
+ * 고객이 정한 파일명 → 호스트에 넘길 값. 경로 구분자 · 제어문자를 빼고 이름만, 200자까지.
+ * 호스트가 저장소 키를 이 값으로 만들어도 경로를 벗어나지 않게 한다.
+ */
+export declare function safeFileName(name: string | undefined): string | undefined;
+//# sourceMappingURL=redact.d.ts.map

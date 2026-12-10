@@ -1,11 +1,25 @@
+import { createHmac } from 'crypto';
 import { Logger } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { WebhookController } from './webhook.controller';
 import type { WebhookService } from '../services/webhook.service';
+import type { OmnichannelModuleOptions } from '../interfaces';
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+/** 상태 코드만 기록하는 응답 대역. 실패는 예외가 아니라 상태 코드로 돌려준다(호스트 예외 필터가 body 를 알림에 싣지 않게). */
+const fakeRes = () => {
+  const res = { statusCode: 200, status: jest.fn() };
+  res.status.mockImplementation((code: number) => {
+    res.statusCode = code;
+    return res;
+  });
+  return res as typeof res & Response;
+};
 
 /**
- * DEV-236: `handleMeta` 는 Meta 에 바로 200 을 주려고 처리를 기다리지 않는다.
- * 그런데 처리 실패를 잡지 않으면 unhandled rejection 이 되고 Node 가 서버 프로세스를
- * 종료한다(12-09 myderma prod: Instagram echo 중복 저장 오류 하나로 약 2분 503).
+ * `handleMeta` 는 저장을 마친 뒤 200 을 주고, 실패는 500 으로 돌려 Meta 가 다시 보내게 한다(AXRND-188).
+ * 실패를 잡지 않으면 unhandled rejection 으로 서버 프로세스가 종료된다(DEV-236: 12-09 myderma prod 약 2분 503).
  */
 describe('WebhookController.handleMeta', () => {
   const mockWebhookService = { handleMetaWebhook: jest.fn() };
@@ -13,14 +27,9 @@ describe('WebhookController.handleMeta', () => {
   let errorSpy: jest.SpyInstance;
   let unhandled: jest.Mock;
 
-  const flush = () => new Promise((resolve) => setImmediate(resolve));
-
   beforeEach(() => {
     jest.clearAllMocks();
-    controller = new WebhookController(
-      undefined,
-      mockWebhookService as unknown as WebhookService,
-    );
+    controller = new WebhookController(undefined, mockWebhookService as unknown as WebhookService);
     errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     unhandled = jest.fn();
@@ -32,31 +41,34 @@ describe('WebhookController.handleMeta', () => {
     jest.restoreAllMocks();
   });
 
-  it('처리를 넘기고 바로 EVENT_RECEIVED 를 돌려준다', async () => {
-    mockWebhookService.handleMetaWebhook.mockResolvedValue(undefined);
+  it('처리가 끝난 뒤 EVENT_RECEIVED 를 돌려준다', async () => {
+    let finished = false;
+    mockWebhookService.handleMetaWebhook.mockImplementation(async () => {
+      await flush();
+      finished = true;
+    });
     const payload = { object: 'instagram', entry: [] };
 
-    expect(controller.handleMeta(payload)).toBe('EVENT_RECEIVED');
-    await flush();
+    const res = fakeRes();
+    await expect(controller.handleMeta(payload, res)).resolves.toBe('EVENT_RECEIVED');
 
+    expect(finished).toBe(true);
+    expect(res.status).not.toHaveBeenCalled();
     expect(mockWebhookService.handleMetaWebhook).toHaveBeenCalledWith(payload);
     expect(errorSpy).not.toHaveBeenCalled();
-    expect(unhandled).not.toHaveBeenCalled();
   });
 
-  it('처리가 실패해도 rejection 을 새지 않게 잡아 ERROR 로그로 남긴다', async () => {
-    const failure = Object.assign(
-      new Error('duplicate key value violates unique constraint "omni_messages_channel_message_id_key"'),
-      { code: '23505' },
-    );
-    mockWebhookService.handleMetaWebhook.mockRejectedValue(failure);
+  it('처리가 실패하면 500 을 돌려주고(던지지 않는다) ERROR 로그를 남긴다 — rejection 은 새지 않는다', async () => {
+    mockWebhookService.handleMetaWebhook.mockRejectedValue(new Error('connection terminated'));
 
-    expect(controller.handleMeta({ object: 'instagram' })).toBe('EVENT_RECEIVED');
+    const res = fakeRes();
+    await expect(controller.handleMeta({ object: 'instagram' }, res)).resolves.toBe('Processing failed');
+    expect(res.statusCode).toBe(500);
     await flush();
 
     expect(errorSpy).toHaveBeenCalledWith(
       'Failed to process Meta webhook',
-      expect.stringContaining('omni_messages_channel_message_id_key'),
+      expect.stringContaining('connection terminated'),
     );
     expect(unhandled).not.toHaveBeenCalled();
   });
@@ -64,10 +76,196 @@ describe('WebhookController.handleMeta', () => {
   it('Error 가 아닌 값으로 실패해도 문자열로 남긴다', async () => {
     mockWebhookService.handleMetaWebhook.mockRejectedValue('boom');
 
-    expect(controller.handleMeta(null)).toBe('EVENT_RECEIVED');
-    await flush();
+    const res = fakeRes();
+    await expect(controller.handleMeta(null, res)).resolves.toBe('Processing failed');
+    expect(res.statusCode).toBe(500);
 
     expect(errorSpy).toHaveBeenCalledWith('Failed to process Meta webhook', 'boom');
-    expect(unhandled).not.toHaveBeenCalled();
+  });
+});
+
+describe('WebhookController — WhatsApp Cloud API', () => {
+  const APP_SECRET = 'test-app-secret';
+  const VERIFY_TOKEN = 'test-verify-token';
+  const options = {
+    whatsappCloud: { appSecret: APP_SECRET, webhookVerifyToken: VERIFY_TOKEN },
+  } as OmnichannelModuleOptions;
+
+  const mockWebhookService = { handleWhatsAppCloudWebhook: jest.fn() };
+  let controller: WebhookController;
+  let errorSpy: jest.SpyInstance;
+  let warnSpy: jest.SpyInstance;
+
+  const sign = (body: Buffer, secret = APP_SECRET) =>
+    `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
+
+  const requestOf = (body: unknown, headers: Record<string, string | undefined>, rawBody?: unknown) =>
+    ({ headers, rawBody, body } as unknown as Request);
+
+  const payload = { object: 'whatsapp_business_account', entry: [] };
+  const raw = Buffer.from(JSON.stringify(payload));
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    controller = new WebhookController(options, mockWebhookService as unknown as WebhookService);
+    errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  describe('GET /webhooks/whatsapp-cloud', () => {
+    it('검증 토큰이 맞으면 challenge 를 그대로 돌려준다', () => {
+      const res = fakeRes();
+      expect(
+        controller.verifyWhatsAppCloud(
+          { 'hub.mode': 'subscribe', 'hub.verify_token': VERIFY_TOKEN, 'hub.challenge': '1158201444' },
+          res,
+        ),
+      ).toBe('1158201444');
+      expect(res.status).not.toHaveBeenCalled();
+    });
+
+    it('검증 토큰이 틀리면 403', () => {
+      const res = fakeRes();
+      expect(
+        controller.verifyWhatsAppCloud(
+          { 'hub.mode': 'subscribe', 'hub.verify_token': 'wrong-token-xxxxx', 'hub.challenge': '1158201444' },
+          res,
+        ),
+      ).not.toBe('1158201444');
+      expect(res.statusCode).toBe(403);
+    });
+
+    it('hub.mode 가 subscribe 가 아니면 403', () => {
+      const res = fakeRes();
+      expect(
+        controller.verifyWhatsAppCloud(
+          { 'hub.mode': 'unsubscribe', 'hub.verify_token': VERIFY_TOKEN, 'hub.challenge': '1' },
+          res,
+        ),
+      ).not.toBe('1');
+      expect(res.statusCode).toBe(403);
+    });
+
+    it('검증 토큰이 설정되지 않았으면 어떤 요청에도 답하지 않는다', () => {
+      const bare = new WebhookController({} as OmnichannelModuleOptions, mockWebhookService as never);
+      const res = fakeRes();
+      expect(
+        bare.verifyWhatsAppCloud({ 'hub.mode': 'subscribe', 'hub.verify_token': '', 'hub.challenge': '1' }, res),
+      ).not.toBe('1');
+      expect(res.statusCode).toBe(403);
+    });
+  });
+
+  describe('POST /webhooks/whatsapp-cloud', () => {
+    it('서명이 맞으면 처리하고 EVENT_RECEIVED', async () => {
+      const res = fakeRes();
+      mockWebhookService.handleWhatsAppCloudWebhook.mockResolvedValue(undefined);
+
+      await expect(
+        controller.handleWhatsAppCloud(requestOf(payload, { 'x-hub-signature-256': sign(raw) }, raw), payload, res),
+      ).resolves.toBe('EVENT_RECEIVED');
+      expect(res.status).not.toHaveBeenCalled();
+      expect(mockWebhookService.handleWhatsAppCloudWebhook).toHaveBeenCalledWith(payload);
+    });
+
+    it('대문자 hex 서명도 받는다', async () => {
+      const res = fakeRes();
+      mockWebhookService.handleWhatsAppCloudWebhook.mockResolvedValue(undefined);
+      const upper = `sha256=${sign(raw).slice('sha256='.length).toUpperCase()}`;
+
+      await expect(
+        controller.handleWhatsAppCloud(requestOf(payload, { 'x-hub-signature-256': upper }, raw), payload, res),
+      ).resolves.toBe('EVENT_RECEIVED');
+    });
+
+    it('다른 시크릿으로 서명했으면 401 이고 처리하지 않는다', async () => {
+      const res = fakeRes();
+      await expect(
+        controller.handleWhatsAppCloud(
+          requestOf(payload, { 'x-hub-signature-256': sign(raw, 'someone-else') }, raw),
+          payload,
+          res,
+        ),
+      ).resolves.toBe('Invalid signature');
+      expect(res.statusCode).toBe(401);
+      expect(mockWebhookService.handleWhatsAppCloudWebhook).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('서명 불일치'));
+    });
+
+    it('본문이 바뀌었으면(서명은 원문 것) 401', async () => {
+      const res = fakeRes();
+      const tampered = Buffer.from(JSON.stringify({ ...payload, injected: true }));
+      await expect(
+        controller.handleWhatsAppCloud(requestOf(payload, { 'x-hub-signature-256': sign(raw) }, tampered), payload, res),
+      ).resolves.toBe('Invalid signature');
+      expect(res.statusCode).toBe(401);
+    });
+
+    it('서명 헤더가 없으면 401', async () => {
+      const res = fakeRes();
+      await expect(
+        controller.handleWhatsAppCloud(requestOf(payload, {}, raw), payload, res),
+      ).resolves.toBe('Invalid signature');
+      expect(res.statusCode).toBe(401);
+      expect(mockWebhookService.handleWhatsAppCloudWebhook).not.toHaveBeenCalled();
+    });
+
+    it('서명 형식이 틀리면(sha1 등) 401', async () => {
+      const res = fakeRes();
+      await expect(
+        controller.handleWhatsAppCloud(requestOf(payload, { 'x-hub-signature-256': 'sha1=abcdef' }, raw), payload, res),
+      ).resolves.toBe('Invalid signature');
+      expect(res.statusCode).toBe(401);
+    });
+
+    it('rawBody 가 없으면(호스트 rawBody: true 누락) 500 과 ERROR — 서명 없이 통과시키지 않는다', async () => {
+      const res = fakeRes();
+      await expect(
+        controller.handleWhatsAppCloud(requestOf(payload, { 'x-hub-signature-256': sign(raw) }, undefined), payload, res),
+      ).resolves.toMatch(/failed|not configured/);
+      expect(res.statusCode).toBe(500);
+      expect(mockWebhookService.handleWhatsAppCloudWebhook).not.toHaveBeenCalled();
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('rawBody'));
+    });
+
+    it('rawBody 가 Buffer 가 아니면(문자열 등) 500', async () => {
+      const res = fakeRes();
+      await expect(
+        controller.handleWhatsAppCloud(
+          requestOf(payload, { 'x-hub-signature-256': sign(raw) }, raw.toString('utf8')),
+          payload,
+          res,
+        ),
+      ).resolves.toMatch(/failed|not configured/);
+      expect(res.statusCode).toBe(500);
+    });
+
+    it('앱 시크릿이 없으면 500 과 ERROR — 서명 없이 통과시키지 않는다', async () => {
+      const res = fakeRes();
+      const bare = new WebhookController({} as OmnichannelModuleOptions, mockWebhookService as never);
+      await expect(
+        bare.handleWhatsAppCloud(requestOf(payload, { 'x-hub-signature-256': sign(raw) }, raw), payload, res),
+      ).resolves.toMatch(/failed|not configured/);
+      expect(res.statusCode).toBe(500);
+      expect(mockWebhookService.handleWhatsAppCloudWebhook).not.toHaveBeenCalled();
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('appSecret'));
+    });
+
+    it('처리가 실패하면 500 — Meta 가 다시 보낸다', async () => {
+      const res = fakeRes();
+      mockWebhookService.handleWhatsAppCloudWebhook.mockRejectedValue(new Error('db down'));
+
+      await expect(
+        controller.handleWhatsAppCloud(requestOf(payload, { 'x-hub-signature-256': sign(raw) }, raw), payload, res),
+      ).resolves.toMatch(/failed|not configured/);
+      expect(res.statusCode).toBe(500);
+      expect(errorSpy).toHaveBeenCalledWith(
+        'Failed to process WhatsApp Cloud webhook',
+        expect.stringContaining('db down'),
+      );
+    });
   });
 });

@@ -1,8 +1,10 @@
 import { WhatsAppAdapter } from '../adapters/whatsapp.adapter';
 import { InstagramAdapter } from '../adapters/instagram.adapter';
+import { WhatsAppCloudAdapter } from '../adapters/whatsapp-cloud.adapter';
 import { OmnichannelGateway } from '../gateways/omnichannel.gateway';
 import { ConversationService } from './conversation.service';
 import { MessageService } from './message.service';
+import type { MessageStatus } from '../types';
 import type { IConversationRepository, IMessageRepository, IContactChannelRepository, ResolvedChannelConfig } from '../interfaces';
 import { type OmnichannelModuleOptions } from '../interfaces';
 import type { InstagramWebhookDto } from '../dto/instagram-webhook.dto';
@@ -40,6 +42,18 @@ export declare function isAdReferral(referral: unknown): boolean;
  * - 광고 referral 끼리는 첫 유입을 유지한다(덮지 않는다).
  */
 export declare function shouldReplaceConversationReferral(existingReferral: unknown, messageReferral: unknown): boolean;
+/**
+ * 늦게 도착한 상태 콜백이 앞선 상태를 덮는지 판정한다.
+ *
+ * 상태 콜백은 순서가 바뀌어 올 수 있다(Cloud API 는 메시지당 최대 3개 — sent · delivered · read).
+ * 덮으면 '읽음'이던 메시지가 '전달'로 돌아간다.
+ *
+ * - `failed` 는 `read` 위에만 못 덮는다(읽힌 메시지의 실패는 사실이 아니다).
+ * - `failed` 뒤의 `pending` · `sent` 는 역행이다. 뒤의 `delivered` · `read` 는 실제로 닿았다는 뜻이라 받는다.
+ * - 같은 상태가 다시 오는 것은 역행이 아니다(오류 정보 갱신을 막지 않는다).
+ * - 모르는 현재 상태는 막지 않는다.
+ */
+export declare function isStatusRegression(current: string | null | undefined, next: MessageStatus): boolean;
 export declare class WebhookService {
     private readonly options;
     private readonly conversationRepository;
@@ -50,18 +64,35 @@ export declare class WebhookService {
     private readonly omnichannelGateway;
     private readonly conversationService;
     private readonly messageService;
+    private readonly whatsappCloudAdapter?;
     private readonly logger;
     private readonly appUrl;
     private readonly metaWebhookVerifyToken;
     private readonly webhookChannelResolver;
     private readonly mediaUrlTransformer;
-    constructor(options: OmnichannelModuleOptions | undefined, conversationRepository: IConversationRepository, messageRepository: IMessageRepository, contactChannelRepository: IContactChannelRepository | undefined, whatsappAdapter: WhatsAppAdapter, instagramAdapter: InstagramAdapter, omnichannelGateway: OmnichannelGateway, conversationService: ConversationService, messageService: MessageService);
+    constructor(options: OmnichannelModuleOptions | undefined, conversationRepository: IConversationRepository, messageRepository: IMessageRepository, contactChannelRepository: IContactChannelRepository | undefined, whatsappAdapter: WhatsAppAdapter, instagramAdapter: InstagramAdapter, omnichannelGateway: OmnichannelGateway, conversationService: ConversationService, messageService: MessageService, whatsappCloudAdapter?: WhatsAppCloudAdapter | undefined);
     handleTwilioWebhook(payload: unknown, preResolvedConfig?: ResolvedChannelConfig | null): Promise<void>;
+    /**
+     * WhatsApp Cloud API 웹훅 — 서명은 컨트롤러가 이미 검증했다(AXRND-188).
+     *
+     * 한 요청의 이벤트를 **순서대로** 처리한다. 같은 고객의 메시지 둘이 동시에 처리되면 대화가 두 개
+     * 생길 수 있다. 처리 중 오류는 삼키지 않고 올린다 — 컨트롤러가 200 이 아닌 응답을 주고 Meta 가 요청
+     * 전체를 다시 보낸다(최대 7일). 이미 저장된 메시지는 메시지 id 로 건너뛰므로 다시 받아도 안전하다.
+     */
+    handleWhatsAppCloudWebhook(payload: unknown): Promise<void>;
     handleMetaWebhook(payload: unknown): Promise<void>;
     handleInstagramWebhook(payload: InstagramWebhookDto): Promise<void>;
     verifyMetaWebhook(verifyToken: string, challenge: string): string | null;
     private processEvent;
     private handleMessageEvent;
+    /**
+     * id 로 온 수신 미디어를 내려받아 호스트 `mediaUploader` 로 올린다(Cloud API).
+     *
+     * 실패해도 던지지 않는다 — 메시지는 미디어 URL 없이 저장하고 `metadata.mediaId` 를 남긴다(Twilio 경로의
+     * 변환 실패와 같은 처리). 던지면 Meta 가 요청 전체를 7일간 다시 보내고, 미디어가 지워진 경우 메시지가
+     * 끝내 저장되지 않는다.
+     */
+    private storeInboundMedia;
     /**
      * Instagram 프로필을 contact_channel에 저장 (fire-and-forget)
      */

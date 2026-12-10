@@ -8,10 +8,16 @@ import {
 } from '../interfaces';
 import { WhatsAppAdapter } from '../adapters/whatsapp.adapter';
 import { InstagramAdapter } from '../adapters/instagram.adapter';
-import type { AdapterCredentialsOverride } from '../adapters/channel.adapter.interface';
+import { WhatsAppCloudAdapter } from '../adapters/whatsapp-cloud.adapter';
+import type { AdapterCredentialsOverride, ChannelAdapter } from '../adapters/channel.adapter.interface';
 import { ConversationService } from './conversation.service';
 import type { MessageDirection, MessageStatus, SendMessageResult } from '../types';
 import { isUniqueViolation } from './unique-violation';
+import {
+  encodeCloudTemplateId,
+  parseCloudTemplateId,
+  type WhatsAppCloudTemplate,
+} from '../providers/whatsapp-cloud/send';
 
 const CHANNEL_MESSAGE_LIMITS: Record<string, number> = {
   whatsapp: 1024,
@@ -65,7 +71,55 @@ export class MessageService {
     private readonly whatsappAdapter: WhatsAppAdapter,
     private readonly instagramAdapter: InstagramAdapter,
     private readonly conversationService: ConversationService,
+    @Optional()
+    private readonly whatsappCloudAdapter?: WhatsAppCloudAdapter,
   ) {}
+
+  /**
+   * 대화 채널 + 채널 설정의 `whatsappProvider` 로 어댑터를 고른다(AXRND-188 C1).
+   *
+   * `meta_cloud` 인데 Cloud 어댑터가 없으면(모듈 배선 누락) Twilio 로 조용히 떨어지지 않고 던진다 —
+   * 전환한 번호로 Twilio 가 보내면 sender 를 지운 뒤에는 전부 실패하고, 그 전에는 Twilio 요금이 나간다.
+   */
+  private adapterFor(
+    channel: string,
+    credentials: AdapterCredentialsOverride | undefined,
+  ):
+    | { provider: 'meta_cloud'; adapter: WhatsAppCloudAdapter }
+    | { provider: 'twilio' | null; adapter: ChannelAdapter } {
+    if (channel === 'instagram') return { adapter: this.instagramAdapter, provider: null };
+    if (credentials?.whatsappProvider === 'meta_cloud') {
+      if (!this.whatsappCloudAdapter) {
+        throw new BadRequestException(
+          'whatsappProvider=meta_cloud 인데 WhatsAppCloudAdapter 가 등록되지 않았다',
+        );
+      }
+      return { adapter: this.whatsappCloudAdapter, provider: 'meta_cloud' };
+    }
+    return { adapter: this.whatsappAdapter, provider: 'twilio' };
+  }
+
+  /**
+   * 호스트가 넘긴 템플릿 값(지금은 Twilio ContentSid)을 Cloud API 템플릿으로 바꾼다.
+   * `cloud:<언어>:<이름>` 으로 넘겼으면 그대로 쓴다.
+   */
+  private async resolveCloudTemplate(
+    templateId: string,
+    variables: Readonly<Record<string, string>>,
+    context: { channelConfigId: number | null; clinicId: number | null },
+  ): Promise<WhatsAppCloudTemplate> {
+    const direct = parseCloudTemplateId(templateId);
+    if (direct) return direct;
+
+    const resolver = this.moduleOptions?.whatsappCloudTemplateResolver;
+    const resolved = resolver ? await resolver(templateId, variables, context) : null;
+    if (!resolved) {
+      throw new BadRequestException(
+        `Cloud API 템플릿 대응이 없다(templateId=${templateId}) — whatsappCloudTemplateResolver 를 확인한다`,
+      );
+    }
+    return resolved;
+  }
 
   /**
    * channelConfigId로 동적 credentials 조회
@@ -157,17 +211,32 @@ export class MessageService {
     }
 
     let result!: SendMessageResult;
-    const adapter = conversation.channel === 'instagram'
-      ? this.instagramAdapter
-      : this.whatsappAdapter;
+    const selected = this.adapterFor(conversation.channel, credentials);
+    const { adapter } = selected;
+    let cloudTemplate: WhatsAppCloudTemplate | null = null;
 
     if (dto.contentType === 'template' && dto.templateId) {
-      result = await adapter.sendTemplateMessage(
-        conversation.contactIdentifier,
-        dto.templateId,
-        dto.templateVariables ?? {},
-        credentials,
-      );
+      if (selected.provider === 'meta_cloud') {
+        const cloudAdapter = selected.adapter;
+        cloudTemplate = await this.resolveCloudTemplate(
+          dto.templateId,
+          dto.templateVariables ?? {},
+          { channelConfigId: conversation.channelConfigId ?? null, clinicId: conversation.clinicId ?? null },
+        );
+        result = await cloudAdapter.sendTemplate(
+          conversation.contactIdentifier,
+          cloudTemplate,
+          dto.templateVariables ?? {},
+          credentials,
+        );
+      } else {
+        result = await adapter.sendTemplateMessage(
+          conversation.contactIdentifier,
+          dto.templateId,
+          dto.templateVariables ?? {},
+          credentials,
+        );
+      }
     } else {
       const messageType =
         dto.contentType === 'text'
@@ -249,7 +318,11 @@ export class MessageService {
         // 호출부는 수동(CRM 템플릿 모달)·자동(예약 알림 등) 모두 이미 templateId 를 넘긴다.
         metadata:
           dto.contentType === 'template' && dto.templateId
-            ? { templateSid: dto.templateId }
+            ? {
+                templateSid: dto.templateId,
+                // Cloud API 로 보냈으면 실제로 나간 템플릿(이름 + 언어)도 남긴다.
+                ...(cloudTemplate ? { cloudTemplate: encodeCloudTemplateId(cloudTemplate) } : {}),
+              }
             : null,
       });
     } catch (error) {
@@ -375,7 +448,8 @@ export class MessageService {
         credentials,
       );
     } else {
-      channelMessages = await this.whatsappAdapter.fetchMessages(
+      // Cloud API 번호는 목록 조회 API 가 없어 빈 배열이 온다(웹훅이 유일한 원천).
+      channelMessages = await this.adapterFor(channel, credentials).adapter.fetchMessages(
         conversation.contactIdentifier,
         { limit: 200 },
         credentials,
@@ -496,9 +570,7 @@ export class MessageService {
     const conversation = await this.conversationService.findOne(original.conversationId);
     const credentials = await this.resolveCredentials(conversation.channelConfigId);
 
-    const adapter = conversation.channel === 'instagram'
-      ? this.instagramAdapter
-      : this.whatsappAdapter;
+    const { adapter } = this.adapterFor(conversation.channel, credentials);
 
     const messageType =
       original.contentType === 'text'
@@ -521,13 +593,37 @@ export class MessageService {
       throw new BadRequestException(`Failed to resend message: ${result.error}`);
     }
 
+    // 재발송은 새 메시지 id 를 받는다. 그 id 로 행을 옮기지 않으면 이후 상태 콜백(전달 · 실패)이 어느 행에도
+    // 닿지 않아, 재발송한 메시지가 '보냄'에 멈추고 다시 실패해도 화면에 안 보인다.
+    let trackedId = original.channelMessageId;
+    const newId = result.channelMessageId;
+    if (newId && newId !== original.channelMessageId) {
+      if (this.messageRepository.updateChannelMessageId) {
+        // 메시지는 이미 나갔다. 여기서 던지면 직원이 같은 메시지를 다시 보낸다 — 경고만 남긴다.
+        try {
+          await this.messageRepository.updateChannelMessageId(original.id, newId);
+          trackedId = newId;
+        } catch (error) {
+          this.logger.warn(
+            `Message ${messageId} resent as ${newId}, but updating channelMessageId failed — ` +
+              `status callbacks for ${newId} will not reach this message: ${error}`,
+          );
+        }
+      } else {
+        this.logger.warn(
+          `Message ${messageId} resent as ${newId}, but messageRepository.updateChannelMessageId is not implemented — ` +
+            'later status callbacks for the resent message will not be recorded',
+        );
+      }
+    }
+
     // Clear error metadata and mark as sent
-    await this.messageRepository.updateStatus(original.channelMessageId, 'sent', {
+    await this.messageRepository.updateStatus(trackedId, 'sent', {
       errorCode: undefined,
       errorMessage: undefined,
     });
 
-    this.logger.log(`Message ${messageId} resent successfully (new SID: ${result.channelMessageId})`);
+    this.logger.log(`Message ${messageId} resent successfully (new id: ${newId})`);
 
     return this.findOne(messageId);
   }
