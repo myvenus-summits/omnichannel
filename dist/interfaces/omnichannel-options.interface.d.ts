@@ -60,6 +60,11 @@ export interface WhatsAppCloudConfig {
     appSecret?: string;
     /** 웹훅 등록 GET 챌린지의 검증 토큰. 앱 단위. */
     webhookVerifyToken?: string;
+    /**
+     * 앱 id. 템플릿 헤더 이미지 업로드(Resumable Upload API `/{app-id}/uploads`)에만 쓴다. 앱 단위.
+     * `createTemplateManager` 의 Cloud 계정에 넘긴다. @since 1.14.0
+     */
+    appId?: string;
     /** @default 'v21.0' */
     graphApiVersion?: string;
 }

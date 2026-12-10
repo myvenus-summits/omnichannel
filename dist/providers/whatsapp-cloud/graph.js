@@ -28,10 +28,12 @@ async function callGraph(url, init, fetchImpl = fetch) {
         response = await fetchImpl(url, {
             method: init.method ?? 'GET',
             headers: {
-                authorization: `Bearer ${init.accessToken}`,
+                ...init.headers,
+                authorization: `${init.authScheme ?? 'Bearer'} ${init.accessToken}`,
                 ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
             },
             ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+            ...(init.rawBody === undefined ? {} : { body: init.rawBody }),
             signal: AbortSignal.timeout(exports.GRAPH_TIMEOUT_MS),
         });
     }

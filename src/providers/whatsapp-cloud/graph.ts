@@ -24,6 +24,9 @@ export interface GraphError {
   message?: string;
   type?: string;
   error_data?: { details?: string };
+  /** 사람이 읽을 사유(템플릿 생성 거부 등). 있으면 `message` 보다 낫다. */
+  error_user_title?: string;
+  error_user_msg?: string;
   fbtrace_id?: string;
 }
 
@@ -40,7 +43,17 @@ export interface GraphResponse<T> {
  */
 export async function callGraph<T>(
   url: string,
-  init: { method?: 'GET' | 'POST'; accessToken: string; body?: unknown },
+  init: {
+    method?: 'GET' | 'POST' | 'DELETE';
+    accessToken: string;
+    /** JSON 으로 보낸다. */
+    body?: unknown;
+    /** 바이트 그대로 보낸다(Resumable Upload 2단계). `body` 와 같이 쓰지 않는다. */
+    rawBody?: Uint8Array;
+    headers?: Record<string, string>;
+    /** Resumable Upload 문서는 `OAuth` 를 쓴다. @default 'Bearer' */
+    authScheme?: 'Bearer' | 'OAuth';
+  },
   fetchImpl: typeof fetch = fetch,
 ): Promise<GraphResponse<T>> {
   let response: Response;
@@ -48,10 +61,12 @@ export async function callGraph<T>(
     response = await fetchImpl(url, {
       method: init.method ?? 'GET',
       headers: {
-        authorization: `Bearer ${init.accessToken}`,
+        ...init.headers,
+        authorization: `${init.authScheme ?? 'Bearer'} ${init.accessToken}`,
         ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
       },
       ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+      ...(init.rawBody === undefined ? {} : { body: init.rawBody }),
       signal: AbortSignal.timeout(GRAPH_TIMEOUT_MS),
     });
   } catch (error) {

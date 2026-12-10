@@ -18,6 +18,9 @@ export interface GraphError {
     error_data?: {
         details?: string;
     };
+    /** 사람이 읽을 사유(템플릿 생성 거부 등). 있으면 `message` 보다 낫다. */
+    error_user_title?: string;
+    error_user_msg?: string;
     fbtrace_id?: string;
 }
 export interface GraphResponse<T> {
@@ -31,9 +34,15 @@ export interface GraphResponse<T> {
  * 발송 실패는 예외가 아니라 결과다(호출부가 `SendMessageResult` 로 접는다).
  */
 export declare function callGraph<T>(url: string, init: {
-    method?: 'GET' | 'POST';
+    method?: 'GET' | 'POST' | 'DELETE';
     accessToken: string;
+    /** JSON 으로 보낸다. */
     body?: unknown;
+    /** 바이트 그대로 보낸다(Resumable Upload 2단계). `body` 와 같이 쓰지 않는다. */
+    rawBody?: Uint8Array;
+    headers?: Record<string, string>;
+    /** Resumable Upload 문서는 `OAuth` 를 쓴다. @default 'Bearer' */
+    authScheme?: 'Bearer' | 'OAuth';
 }, fetchImpl?: typeof fetch): Promise<GraphResponse<T>>;
 /**
  * Graph 오류를 기존 Twilio 경로와 같은 문자열 모양(`[코드] 메시지`)으로 접는다. 호스트 일부가 이
