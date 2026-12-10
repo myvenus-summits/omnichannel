@@ -13,6 +13,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.TwilioContentClient = void 0;
 const common_1 = require("@nestjs/common");
 const twilio_1 = __importDefault(require("twilio"));
+const twilio_template_manager_1 = require("../providers/template-manager/twilio-template-manager");
 let TwilioContentClient = TwilioContentClient_1 = class TwilioContentClient {
     logger = new common_1.Logger(TwilioContentClient_1.name);
     clients = new Map();
@@ -43,7 +44,7 @@ let TwilioContentClient = TwilioContentClient_1 = class TwilioContentClient {
         });
         const templates = contents.map((c) => ({
             sid: c.sid,
-            name: c.friendlyName,
+            name: (0, twilio_template_manager_1.twilioText)(c.friendlyName),
             language: c.language,
             variables: c.variables,
             types: c.types,
@@ -64,7 +65,7 @@ let TwilioContentClient = TwilioContentClient_1 = class TwilioContentClient {
             const approval = r.approvalRequests?.whatsapp ?? r.approvalRequests;
             return {
                 sid: r.sid ?? r.contentSid,
-                name: r.friendlyName,
+                name: (0, twilio_template_manager_1.twilioText)(r.friendlyName),
                 language: r.language,
                 variables: (r.variables ?? {}),
                 types: (r.types ?? {}),
@@ -87,7 +88,7 @@ let TwilioContentClient = TwilioContentClient_1 = class TwilioContentClient {
         const content = await client.content.v1.contents.get(sid).fetch();
         return {
             sid: content.sid,
-            name: content.friendlyName,
+            name: (0, twilio_template_manager_1.twilioText)(content.friendlyName),
             language: content.language,
             variables: content.variables,
             types: content.types,
@@ -106,7 +107,7 @@ let TwilioContentClient = TwilioContentClient_1 = class TwilioContentClient {
         });
         return {
             sid: content.sid,
-            name: content.friendlyName,
+            name: (0, twilio_template_manager_1.twilioText)(content.friendlyName),
             language: content.language,
             variables: content.variables,
             types: content.types,

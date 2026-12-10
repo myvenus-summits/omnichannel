@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.shouldPauseBulkSend = exports.classifyWhatsAppError = exports.findCloudTemplateForContent = exports.buildCloudTemplateFromTwilioContent = exports.createTwilioMigratedTemplateResolver = exports.parseCloudTemplateId = exports.encodeCloudTemplateId = void 0;
+exports.TemplateInputError = exports.TemplateProviderError = exports.TemplateCredentialError = exports.TemplateManagerError = exports.WhatsAppCloudTemplateManager = exports.TwilioTemplateManager = exports.toMetaTemplateName = exports.createTemplateManager = exports.shouldPauseBulkSend = exports.classifyWhatsAppError = exports.findCloudTemplateForContent = exports.buildCloudTemplateFromTwilioContent = exports.createTwilioMigratedTemplateResolver = exports.parseCloudTemplateId = exports.encodeCloudTemplateId = void 0;
 // 패키지 루트로는 소비처가 쓰는 것만 내보낸다. Graph 호출 · 파서 · 발송 몸통은 내부 구현이다.
 var send_1 = require("./whatsapp-cloud/send");
 Object.defineProperty(exports, "encodeCloudTemplateId", { enumerable: true, get: function () { return send_1.encodeCloudTemplateId; } });
@@ -13,4 +13,13 @@ Object.defineProperty(exports, "findCloudTemplateForContent", { enumerable: true
 var whatsapp_error_codes_1 = require("./whatsapp-error-codes");
 Object.defineProperty(exports, "classifyWhatsAppError", { enumerable: true, get: function () { return whatsapp_error_codes_1.classifyWhatsAppError; } });
 Object.defineProperty(exports, "shouldPauseBulkSend", { enumerable: true, get: function () { return whatsapp_error_codes_1.shouldPauseBulkSend; } });
+var template_manager_1 = require("./template-manager");
+Object.defineProperty(exports, "createTemplateManager", { enumerable: true, get: function () { return template_manager_1.createTemplateManager; } });
+Object.defineProperty(exports, "toMetaTemplateName", { enumerable: true, get: function () { return template_manager_1.toMetaTemplateName; } });
+Object.defineProperty(exports, "TwilioTemplateManager", { enumerable: true, get: function () { return template_manager_1.TwilioTemplateManager; } });
+Object.defineProperty(exports, "WhatsAppCloudTemplateManager", { enumerable: true, get: function () { return template_manager_1.WhatsAppCloudTemplateManager; } });
+Object.defineProperty(exports, "TemplateManagerError", { enumerable: true, get: function () { return template_manager_1.TemplateManagerError; } });
+Object.defineProperty(exports, "TemplateCredentialError", { enumerable: true, get: function () { return template_manager_1.TemplateCredentialError; } });
+Object.defineProperty(exports, "TemplateProviderError", { enumerable: true, get: function () { return template_manager_1.TemplateProviderError; } });
+Object.defineProperty(exports, "TemplateInputError", { enumerable: true, get: function () { return template_manager_1.TemplateInputError; } });
 //# sourceMappingURL=index.js.map

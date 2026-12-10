@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.14.0] - 2026-12-10
+
+### Added
+
+- 템플릿 관리 포트 `createTemplateManager(account)` — 템플릿 목록 · 단건 · 생성 · 심사 제출 · 심사 상태 · 삭제를 Twilio Content API 와 WhatsApp Cloud API 한 모양(`TemplateManager`)으로. 3사 서버에 따로 있던 Twilio 템플릿 코드(MD · MW `wa-template.service` · 패키지 `TwilioContentClient`)를 여기로 모으는 첫 단계다. (AXRND-188)
+  - 자격증명은 호스트가 골라 넘긴다 — 병원 설정이 없을 때 글로벌로 폴백할지(MD) 409 로 거부할지(MW-183)는 호스트 정책으로 남는다.
+  - Twilio 쪽은 MW 사본을 옮겼다: snake_case 이름(MD-794) · 이름 없는 콘텐츠는 빈 문자열(MW-182) · 심사 정보는 whatsapp 객체에서(MW-184) · 최신순 목록과 400 폴백(MW-269) · 헤더 이미지 `twilio/media`와 심사 자동 제출(MW-203). 심사 이름은 `toMetaTemplateName` 으로 바꿔 보낸다.
+  - Cloud 쪽은 생성이 곧 심사 제출이라 `category` 가 필수이고 `submitForReview` 는 지금 상태만 돌려준다. 본문 변수마다 예시 값이 있어야 한다(`body_text`). 분류 자동 변경(`allow_category_change`)은 기본으로 보내지 않는다.
+  - Cloud 헤더 이미지: 호스트가 준 https URL 을 내려받아(jpeg · png, 5MB, 리다이렉트 금지) Resumable Upload API(`/{appId}/uploads`)로 올리고 handle 을 헤더 예시로 싣는다. Cloud 계정에 `appId` 가 있어야 한다. URL 신뢰 판정은 호스트 몫이다(MW `isTrustedMediaUrl`).
+  - Cloud 의 단건 · 상태 · 삭제는 그 메시징 계정의 목록에서 찾는다. 시스템 사용자 토큰 하나가 여러 병원 메시징 계정에 닿아서, id 로 바로 읽으면 다른 병원 템플릿도 읽히고 지워진다. 삭제는 이름 + `hsm_id`(이름만 보내면 같은 이름의 다른 언어까지 지워진다).
+  - 오류: 조회 실패는 빈 배열이 아니라 예외. 자격증명 거부는 `TemplateCredentialError`(호스트는 409), 공급사 오류는 `TemplateProviderError`(Meta 의 `error_user_msg` 를 싣는다), 보내기 전에 거른 입력은 `TemplateInputError`(400). 우리 코드 버그(TypeError)는 바꾸지 않고 그대로 던진다.
+- `ApprovalStatus` 에 `disabled` · `deleted` · `unknown`. Twilio `received` 는 `submitted`, Cloud `IN_APPEAL` 은 `pending`, `PENDING_DELETION` 은 `deleted` 로 읽고 원래 값은 `TemplateReview.providerStatus` 에 남긴다.
+- `WhatsAppCloudConfig.appId` — 템플릿 헤더 이미지 업로드용(앱 단위).
+- `callGraph` 가 `DELETE` · 바이트 본문(`rawBody`) · 추가 헤더 · `OAuth` 인증 표기를 받는다(기존 호출은 그대로).
+
+### Fixed
+
+- `TwilioContentClient` 의 `listAll` · `listApproved` 검색이 이름 없는 콘텐츠(friendlyName null)가 섞이면 `toLowerCase` 로 터지던 것 — 이름을 빈 문자열로 좁힌다(MW-182 를 MV 경로에도).
+
+### 소비처가 알아야 할 것
+
+- `TwilioContentClient` 의 공개 동작(전체 조회 · 이름+본문 검색 · 심사 상태 기본값 `draft`)은 그대로다. MV 가 이 버전을 받아도 바뀌는 것은 위 Fixed 하나다. 새 코드는 `createTemplateManager` 를 쓴다.
+- MW 가 포트로 옮기면 심사 상태 값이 Twilio 원문(`received`)에서 패키지 어휘(`submitted`)로 바뀐다 — 화면 배지는 `review.status` 로, 원문이 필요하면 `providerStatus` 로 본다. 단건 심사 상태의 그 밖의 Twilio 오류는 `unknown` 으로 접히지 않고 예외로 온다(호스트가 "확인 불가"로 접는다).
+- Cloud 실호출(12-10, MyVenus Test 메시징 계정): 메시징 계정 id 로 이미지 헤더 템플릿 생성 → 상태 → 삭제 → 재조회 없음까지 됐다. ★**삭제는 토큰의 시스템 사용자가 그 메시징 계정에 Full access(`MANAGE`)로 배정돼 있어야 한다** — 관리자 시스템 사용자라도 배정이 없으면 생성은 되고 삭제만 400 code 100("Need permission on either WhatsApp Business Account or owner/shared business")이다. 호스트를 Cloud 로 붙이기 전에 병원 메시징 계정마다 배정(`GET /{메시징 계정}/assigned_users?business=…`)을 확인한다.
+
 ## [1.13.0] - 2026-12-10
 
 ### Added

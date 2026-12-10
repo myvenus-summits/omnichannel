@@ -5,7 +5,13 @@ export type ApprovalStatus =
   | 'rejected'
   | 'paused'
   | 'pending'
-  | 'unsubmitted';
+  | 'unsubmitted'
+  /** @since 1.14.0 — 공급사가 막은 템플릿(Twilio · Meta `disabled`). */
+  | 'disabled'
+  /** @since 1.14.0 — 공급사에서 지워졌거나 지우는 중. */
+  | 'deleted'
+  /** @since 1.14.0 — 응답은 왔는데 상태를 읽지 못했다(화면은 "확인 불가"). */
+  | 'unknown';
 
 export interface IMasterTemplate {
   id: number;

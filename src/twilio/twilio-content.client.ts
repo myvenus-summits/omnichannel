@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import Twilio from 'twilio';
 import type { TwilioConfig } from '../interfaces/omnichannel-options.interface';
 import type { ApprovalStatus } from '../interfaces/master-template.interface';
+import { twilioText } from '../providers/template-manager/twilio-template-manager';
 
 export interface TwilioContentItem {
   sid: string;
@@ -61,7 +62,7 @@ export class TwilioContentClient {
 
     const templates: TwilioContentItem[] = contents.map((c) => ({
       sid: c.sid,
-      name: c.friendlyName,
+      name: twilioText(c.friendlyName),
       language: c.language,
       variables: c.variables as Record<string, unknown>,
       types: c.types as Record<string, unknown>,
@@ -92,7 +93,7 @@ export class TwilioContentClient {
       const approval = r.approvalRequests?.whatsapp ?? r.approvalRequests;
       return {
         sid: r.sid ?? r.contentSid,
-        name: r.friendlyName,
+        name: twilioText(r.friendlyName),
         language: r.language,
         variables: (r.variables ?? {}) as Record<string, unknown>,
         types: (r.types ?? {}) as Record<string, unknown>,
@@ -122,7 +123,7 @@ export class TwilioContentClient {
 
     return {
       sid: content.sid,
-      name: content.friendlyName,
+      name: twilioText(content.friendlyName),
       language: content.language,
       variables: content.variables as Record<string, unknown>,
       types: content.types as Record<string, unknown>,
@@ -146,7 +147,7 @@ export class TwilioContentClient {
 
     return {
       sid: content.sid,
-      name: content.friendlyName,
+      name: twilioText(content.friendlyName),
       language: content.language,
       variables: content.variables as Record<string, unknown>,
       types: content.types as Record<string, unknown>,
