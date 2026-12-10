@@ -53,8 +53,6 @@ export interface WhatsAppCloudConfig {
      * 미검증 — 넣지 않으면 보내지 않는다.
      */
     messagingAccountId?: string;
-    /** WhatsApp 계정(WAAC) id. 2028 상반기 번호 id → WAAC id 전환 대비로만 받아 둔다. */
-    waacId?: string;
     /** 웹훅 서명(`X-Hub-Signature-256`) 검증용 앱 시크릿. 앱 단위. */
     appSecret?: string;
     /** 웹훅 등록 GET 챌린지의 검증 토큰. 앱 단위. */
@@ -117,7 +115,12 @@ export type ChannelCredentialsResolver = (channelConfigId: number) => Promise<{
     meta?: MetaConfig;
     /** @since 1.11.0 */
     whatsappCloud?: WhatsAppCloudConfig;
-    /** 이 채널(번호)의 WhatsApp 공급사. 없으면 `twilio`. @since 1.11.0 */
+    /**
+     * 이 채널(번호)의 WhatsApp 공급사 — 발송 어댑터를 이 값으로 고른다. 없으면 `twilio`.
+     * **`webhookChannelResolver` 결과의 같은 필드와 반드시 같은 값을 준다.** 수신은 그쪽 값으로 거른다 —
+     * 어긋나면 발송은 Cloud API 로 나가는데 수신은 Twilio 경로만 저장하는 반쪽 전환이 된다.
+     * @since 1.11.0
+     */
     whatsappProvider?: WhatsAppProvider;
 }>;
 /**
@@ -139,6 +142,7 @@ export interface ResolvedChannelConfig {
      * 라우팅이 꺼진 번호는 Twilio 와 Cloud API 앱이 같은 메시지를 **둘 다** 받는다(실번호에서 확인).
      * 그래서 수신은 이 값과 같은 경로로 온 것만 저장한다 — 다른 경로로 온 같은 메시지는 버린다.
      * 상태 콜백은 경로를 가리지 않는다(메시지 id 로 찾으므로 중복이 생기지 않는다).
+     * `channelCredentialsResolver` 결과의 같은 필드(발송 어댑터 선택)와 반드시 같은 값을 준다.
      * @since 1.11.0
      */
     whatsappProvider?: WhatsAppProvider;
@@ -262,6 +266,10 @@ export interface OmnichannelModuleOptions {
      * 패키지가 Meta 인증 · 다운로드를 하고(다운로드 URL 은 5분 뒤 만료) 바이트를 넘긴다. 호스트는 올리고
      * 그 URL 을 돌려주면 된다. 없거나 실패하면 메시지는 미디어 URL 없이 저장되고 `metadata.mediaId` 만
      * 남는다. Twilio 경로는 지금처럼 `mediaUrlTransformer` 를 쓴다.
+     *
+     * **저장소 키는 `channelMessageId` 로 정한다.** Meta 재전송이 처리 중인 요청과 겹치면 같은 미디어가
+     * 두 번 올라올 수 있다. 같은 키에 덮어쓰면 참조 없는 객체가 쌓이지 않는다. `fileName` 은 고객이 정한
+     * 값을 경로 구분자 · 제어문자를 빼고 넘긴다.
      * @since 1.11.0
      */
     mediaUploader?: (media: {

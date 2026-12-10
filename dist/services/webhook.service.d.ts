@@ -43,6 +43,11 @@ export declare function isAdReferral(referral: unknown): boolean;
  */
 export declare function shouldReplaceConversationReferral(existingReferral: unknown, messageReferral: unknown): boolean;
 /**
+ * 고객이 정한 파일명 → 호스트에 넘길 값. 경로 구분자 · 제어문자를 빼고 이름만, 200자까지.
+ * 호스트가 저장소 키를 이 값으로 만들어도 경로를 벗어나지 않게 한다.
+ */
+export declare function safeFileName(name: string | undefined): string | undefined;
+/**
  * 늦게 도착한 상태 콜백이 앞선 상태를 덮는지 판정한다.
  *
  * 상태 콜백은 순서가 바뀌어 올 수 있다(Cloud API 는 메시지당 최대 3개 — sent · delivered · read).

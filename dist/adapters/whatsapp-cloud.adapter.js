@@ -28,7 +28,6 @@ let WhatsAppCloudAdapter = WhatsAppCloudAdapter_1 = class WhatsAppCloudAdapter {
     logger = new common_1.Logger(WhatsAppCloudAdapter_1.name);
     defaults;
     channel = 'whatsapp';
-    provider = 'meta_cloud';
     constructor(options) {
         this.defaults = options?.whatsappCloud ?? {};
     }
@@ -102,15 +101,19 @@ let WhatsAppCloudAdapter = WhatsAppCloudAdapter_1 = class WhatsAppCloudAdapter {
             graphApiVersion: config.graphApiVersion,
         });
     }
-    /** 채널 값이 모듈 기본값보다 우선한다. 빈 값은 덮지 않는다. */
+    /**
+     * 발송 · 다운로드에 쓰는 값만 합친다. 채널 값이 모듈 기본값보다 우선하고, 빈 값은 덮지 않는다.
+     * 앱 시크릿 · 검증 토큰은 앱 단위라 모듈 옵션 값만 쓴다(컨트롤러).
+     */
     configOf(credentials) {
-        const merged = { ...this.defaults };
-        for (const [key, value] of Object.entries(credentials?.whatsappCloud ?? {})) {
-            if (value !== undefined && value !== null && value !== '') {
-                merged[key] = value;
-            }
-        }
-        return merged;
+        const channel = credentials?.whatsappCloud ?? {};
+        const pick = (key) => channel[key] || this.defaults[key] || undefined;
+        return {
+            accessToken: pick('accessToken'),
+            phoneNumberId: pick('phoneNumberId'),
+            messagingAccountId: pick('messagingAccountId'),
+            graphApiVersion: pick('graphApiVersion'),
+        };
     }
     envelopeOf(replyToExternalId, credentials) {
         const { messagingAccountId } = this.configOf(credentials);

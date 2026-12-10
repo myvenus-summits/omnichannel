@@ -1,3 +1,4 @@
+export declare function isMetaMediaUrl(url: string): boolean;
 export interface DownloadedMedia {
     data: Buffer;
     mimeType: string;

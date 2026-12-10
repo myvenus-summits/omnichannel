@@ -161,7 +161,8 @@ let WhatsAppAdapter = class WhatsAppAdapter {
         }
         catch (error) {
             const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-            const errorCode = error?.code ?? error?.status;
+            const { code, status } = (error ?? {});
+            const errorCode = code ?? status;
             if (errorCode) {
                 this.logger.error(`Twilio error code: ${errorCode}`);
             }
@@ -169,7 +170,8 @@ let WhatsAppAdapter = class WhatsAppAdapter {
             return {
                 success: false,
                 error: errorMessage,
-                ...(typeof errorCode === 'number' ? { errorCode } : {}),
+                // HTTP status(400 · 429)는 공급사 코드가 아니라 싣지 않는다 — 분류(classifyWhatsAppError)가 틀어진다.
+                ...(typeof code === 'number' ? { errorCode: code } : {}),
             };
         }
     }

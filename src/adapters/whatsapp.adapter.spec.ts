@@ -200,6 +200,16 @@ describe('WhatsAppAdapter', () => {
       expect(result.error).toBe('API Error');
     });
 
+    it('공급사 코드만 errorCode 로 싣는다 — HTTP status 만 있으면 싣지 않는다', async () => {
+      mockCreate.mockRejectedValueOnce(Object.assign(new Error('Too Many Requests'), { status: 429 }));
+      const statusOnly = await adapter.sendMessage('+821012345678', { type: 'text', text: 'Hello' });
+      expect(statusOnly).not.toHaveProperty('errorCode');
+
+      mockCreate.mockRejectedValueOnce(Object.assign(new Error('Rate'), { status: 429, code: 63018 }));
+      const withCode = await adapter.sendMessage('+821012345678', { type: 'text', text: 'Hello' });
+      expect(withCode.errorCode).toBe(63018);
+    });
+
     it('should return error when client not initialized', async () => {
       const adapterNoClient = new WhatsAppAdapter(undefined);
 

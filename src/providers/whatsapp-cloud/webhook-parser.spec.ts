@@ -143,6 +143,19 @@ describe('parseWhatsAppCloudWebhook — 메시지', () => {
       inbound({ type: 'location', location: { latitude: -6.2, longitude: 106.8, name: 'Klinik', address: 'Jl. Contoh 1' } }),
     );
     expect(event.message?.contentText).toBe('Klinik · Jl. Contoh 1 · -6.2,106.8');
+    expect(event.message?.metadata?.location).toEqual({
+      latitude: -6.2,
+      longitude: 106.8,
+      name: 'Klinik',
+      address: 'Jl. Contoh 1',
+    });
+  });
+
+  it('위치에 모르는 필드가 와도 네 필드만 남긴다', () => {
+    const { event } = onlyMessage(
+      inbound({ type: 'location', location: { latitude: 1, longitude: 2, url: 'https://x', extra: { a: 1 } } }),
+    );
+    expect(event.message?.metadata?.location).toEqual({ latitude: 1, longitude: 2 });
   });
 
   it('연락처 공유: contactName · contactPhone 을 바로 채운다', () => {
@@ -157,6 +170,8 @@ describe('parseWhatsAppCloudWebhook — 메시지', () => {
       contentText: 'Teman Saya',
       metadata: { contactName: 'Teman Saya', contactPhone: '+1 202-555-0143' },
     });
+    // 카드 원본(주소 · 이메일 등)은 저장하지 않는다.
+    expect(event.message?.metadata).not.toHaveProperty('contacts');
   });
 
   it('Click-to-WhatsApp referral: Twilio 경로와 같은 CtwaReferral 키로', () => {

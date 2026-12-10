@@ -163,9 +163,11 @@ let MessageService = MessageService_1 = class MessageService {
         const { adapter, provider } = this.adapterFor(conversation.channel, credentials);
         let cloudTemplate = null;
         if (dto.contentType === 'template' && dto.templateId) {
-            if (provider === 'meta_cloud' && this.whatsappCloudAdapter) {
+            if (provider === 'meta_cloud') {
+                // adapterFor 가 meta_cloud 일 때 Cloud 어댑터를 돌려준다(없으면 이미 던졌다).
+                const cloudAdapter = adapter;
                 cloudTemplate = await this.resolveCloudTemplate(dto.templateId, dto.templateVariables ?? {}, { channelConfigId: conversation.channelConfigId ?? null, clinicId: conversation.clinicId ?? null });
-                result = await this.whatsappCloudAdapter.sendTemplate(conversation.contactIdentifier, cloudTemplate, dto.templateVariables ?? {}, credentials);
+                result = await cloudAdapter.sendTemplate(conversation.contactIdentifier, cloudTemplate, dto.templateVariables ?? {}, credentials);
             }
             else {
                 result = await adapter.sendTemplateMessage(conversation.contactIdentifier, dto.templateId, dto.templateVariables ?? {}, credentials);
@@ -419,8 +421,14 @@ let MessageService = MessageService_1 = class MessageService {
         const newId = result.channelMessageId;
         if (newId && newId !== original.channelMessageId) {
             if (this.messageRepository.updateChannelMessageId) {
-                await this.messageRepository.updateChannelMessageId(original.id, newId);
-                trackedId = newId;
+                // 메시지는 이미 나갔다. 여기서 던지면 직원이 같은 메시지를 다시 보낸다 — 경고만 남긴다.
+                try {
+                    await this.messageRepository.updateChannelMessageId(original.id, newId);
+                    trackedId = newId;
+                }
+                catch (error) {
+                    this.logger.warn(`Message ${messageId} resent as ${newId}, but updating channelMessageId failed: ${error}`);
+                }
             }
             else {
                 this.logger.warn(`Message ${messageId} resent as ${newId}, but messageRepository.updateChannelMessageId is not implemented — ` +

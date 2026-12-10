@@ -289,7 +289,14 @@ function contentOf(record: InboundRecord, messageType: string): ParsedContent {
       return {
         contentType: 'text',
         ...textOf(text || undefined),
-        metadata: { location: { ...loc } },
+        metadata: {
+          location: {
+            ...(typeof loc.latitude === 'number' ? { latitude: loc.latitude } : {}),
+            ...(typeof loc.longitude === 'number' ? { longitude: loc.longitude } : {}),
+            ...(typeof loc.name === 'string' ? { name: loc.name } : {}),
+            ...(typeof loc.address === 'string' ? { address: loc.address } : {}),
+          },
+        },
       };
     }
 
@@ -307,8 +314,8 @@ function contentOf(record: InboundRecord, messageType: string): ParsedContent {
         ...textOf(contactName),
         metadata: {
           ...(contactName !== undefined ? { contactName } : {}),
+          // 카드 원본(주소 · 이메일 · 회사 등)은 저장하지 않는다 — 메시지 metadata 는 화면 소켓으로도 나간다.
           ...(phone !== undefined ? { contactPhone: phone } : {}),
-          contacts: record.contacts,
         },
       };
     }

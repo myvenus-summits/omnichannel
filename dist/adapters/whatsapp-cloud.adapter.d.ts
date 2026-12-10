@@ -1,5 +1,5 @@
 import type { ChannelAdapter, AdapterCredentialsOverride } from './channel.adapter.interface';
-import type { ChannelType, InboundMediaRef, MessageContent, NormalizedMessage, NormalizedWebhookEvent, SendMessageResult, WhatsAppProvider } from '../types';
+import type { ChannelType, InboundMediaRef, MessageContent, NormalizedMessage, NormalizedWebhookEvent, SendMessageResult } from '../types';
 import { type OmnichannelModuleOptions } from '../interfaces';
 import { type CloudWebhookParseResult, type DownloadedMedia, type WhatsAppCloudTemplate } from '../providers/whatsapp-cloud';
 /**
@@ -13,7 +13,6 @@ export declare class WhatsAppCloudAdapter implements ChannelAdapter {
     private readonly logger;
     private readonly defaults;
     readonly channel: ChannelType;
-    readonly provider: WhatsAppProvider;
     constructor(options?: OmnichannelModuleOptions);
     sendMessage(to: string, content: MessageContent, credentials?: AdapterCredentialsOverride): Promise<SendMessageResult>;
     /**
@@ -32,7 +31,10 @@ export declare class WhatsAppCloudAdapter implements ChannelAdapter {
     /** Cloud API 에는 메시지 목록 조회 API 가 없다. 수신 기록은 웹훅이 유일한 원천이다. */
     fetchMessages(): Promise<NormalizedMessage[]>;
     downloadMedia(media: InboundMediaRef, credentials?: AdapterCredentialsOverride): Promise<DownloadedMedia | null>;
-    /** 채널 값이 모듈 기본값보다 우선한다. 빈 값은 덮지 않는다. */
+    /**
+     * 발송 · 다운로드에 쓰는 값만 합친다. 채널 값이 모듈 기본값보다 우선하고, 빈 값은 덮지 않는다.
+     * 앱 시크릿 · 검증 토큰은 앱 단위라 모듈 옵션 값만 쓴다(컨트롤러).
+     */
     private configOf;
     private envelopeOf;
     private post;

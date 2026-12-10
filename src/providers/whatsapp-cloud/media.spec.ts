@@ -1,4 +1,4 @@
-import { downloadWhatsAppMedia } from './media';
+import { downloadWhatsAppMedia, isMetaMediaUrl } from './media';
 
 const TOKEN = 'test-token';
 
@@ -69,6 +69,12 @@ describe('downloadWhatsAppMedia', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it('https 라도 Meta 도메인이 아니면 토큰을 싣지 않고 null', async () => {
+    const fetchImpl = jest.fn().mockResolvedValueOnce(jsonResponse({ url: 'https://attacker.example/x' }));
+    await expect(downloadWhatsAppMedia('M', TOKEN, { fetchImpl })).resolves.toBeNull();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it('다운로드가 실패하면(404 · 네트워크) null', async () => {
     const notFound = jest
       .fn()
@@ -95,5 +101,22 @@ describe('downloadWhatsAppMedia', () => {
       } as unknown as Response);
     await expect(downloadWhatsAppMedia('M', TOKEN, { fetchImpl })).resolves.toBeNull();
     expect(arrayBuffer).not.toHaveBeenCalled();
+  });
+});
+
+describe('isMetaMediaUrl', () => {
+  it.each([
+    ['https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1', true],
+    ['https://scontent.xx.fbcdn.net/v/t1/a.jpg', true],
+    ['https://mmg.whatsapp.net/d/f/a.enc', true],
+    ['https://graph.facebook.com/v21.0/x', true],
+    ['http://lookaside.fbsbx.com/x', false],
+    ['https://lookaside.fbsbx.com.attacker.example/x', false],
+    ['https://fbsbx.com.attacker.example/x', false],
+    ['https://notfbsbx.com/x', false],
+    ['not a url', false],
+    ['', false],
+  ])('%s → %s', (url, expected) => {
+    expect(isMetaMediaUrl(url)).toBe(expected);
   });
 });

@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { WebhookService, isStatusRegression } from './webhook.service';
+import { WebhookService, isStatusRegression, safeFileName } from './webhook.service';
 import { WhatsAppAdapter } from '../adapters/whatsapp.adapter';
 import { WhatsAppCloudAdapter } from '../adapters/whatsapp-cloud.adapter';
 import { InstagramAdapter } from '../adapters/instagram.adapter';
@@ -217,6 +217,34 @@ describe('WebhookService — WhatsApp Cloud API (AXRND-188)', () => {
       expect(messageRepository.create).not.toHaveBeenCalled();
     });
 
+    it('채널 조회가 예외를 던지면 다시 던진다 — 200 으로 버리지 않고 Meta 재전송을 탄다', async () => {
+      resolver.mockRejectedValue(new Error('db timeout'));
+      await expect(
+        service.handleWhatsAppCloudWebhook(cloudPayload({ messages: [textMessage()] })),
+      ).rejects.toThrow('db timeout');
+      expect(messageRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('Twilio 경로는 채널 조회가 실패해도 지금처럼 저장한다', async () => {
+      resolver.mockRejectedValue(new Error('db timeout'));
+      twilioAdapter.parseWebhookPayload.mockReturnValue({
+        type: 'message',
+        channelConversationId: CUSTOMER_ADDR,
+        contactIdentifier: CUSTOMER_ADDR,
+        channelAccountId: `whatsapp:+${BUSINESS}`,
+        message: {
+          channelMessageId: 'SM9',
+          direction: 'inbound',
+          senderName: 'x',
+          contentType: 'text',
+          contentText: 'x',
+          timestamp: new Date(),
+        },
+      });
+      await service.handleTwilioWebhook({});
+      expect(messageRepository.create).toHaveBeenCalledWith(expect.objectContaining({ channelMessageId: 'SM9' }));
+    });
+
     it('채널을 못 찾으면(resolver null) 저장하지 않는다', async () => {
       resolver.mockResolvedValue(null);
       await service.handleWhatsAppCloudWebhook(cloudPayload({ messages: [textMessage()] }));
@@ -356,6 +384,25 @@ describe('WebhookService — WhatsApp Cloud API (AXRND-188)', () => {
           metadata: expect.objectContaining({ mediaId: 'MEDIA1', storageKey: 'm/1.jpg' }),
         }),
       );
+    });
+
+    it('고객이 정한 파일명은 경로를 빼고 넘긴다', async () => {
+      jest.spyOn(cloudAdapter, 'downloadMedia').mockResolvedValue({ data: Buffer.from([1]), mimeType: 'application/pdf' });
+      mediaUploader.mockResolvedValue('https://storage.example/m/3.pdf');
+      await service.handleWhatsAppCloudWebhook(
+        cloudPayload({
+          messages: [
+            {
+              from: CUSTOMER,
+              id: 'wamid.DOC',
+              timestamp: '1765332000',
+              type: 'document',
+              document: { id: 'D1', mime_type: 'application/pdf', filename: '../../etc/passwd' },
+            },
+          ],
+        }),
+      );
+      expect(mediaUploader).toHaveBeenCalledWith(expect.objectContaining({ fileName: 'passwd' }), expect.anything());
     });
 
     it('훅이 문자열을 돌려줘도 된다', async () => {
@@ -548,5 +595,29 @@ describe('isStatusRegression', () => {
     expect(isStatusRegression(null, 'sent')).toBe(false);
     expect(isStatusRegression(undefined, 'delivered')).toBe(false);
     expect(isStatusRegression('undelivered', 'sent')).toBe(false);
+  });
+});
+
+describe('safeFileName', () => {
+  it('경로 구분자 앞을 버리고 이름만', () => {
+    expect(safeFileName('../../etc/passwd')).toBe('passwd');
+    expect(safeFileName('C:\\Users\\a\\hasil.pdf')).toBe('hasil.pdf');
+  });
+
+  it('제어문자 · 앞의 점을 뺀다', () => {
+    expect(safeFileName('a\nb\u0000c.pdf')).toBe('abc.pdf');
+    expect(safeFileName('..hidden')).toBe('hidden');
+  });
+
+  it('200자까지 · 비면 undefined', () => {
+    expect(safeFileName('a'.repeat(300))).toHaveLength(200);
+    expect(safeFileName('')).toBeUndefined();
+    expect(safeFileName(undefined)).toBeUndefined();
+    expect(safeFileName('../')).toBeUndefined();
+    expect(safeFileName('...')).toBeUndefined();
+  });
+
+  it('유니코드 이름은 그대로', () => {
+    expect(safeFileName('검사 결과 🧾.pdf')).toBe('검사 결과 🧾.pdf');
   });
 });

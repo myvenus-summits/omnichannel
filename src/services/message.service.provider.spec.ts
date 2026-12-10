@@ -240,6 +240,12 @@ describe('MessageService — WhatsApp 공급사 선택 (AXRND-188)', () => {
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('updateChannelMessageId'));
     });
 
+    it('id 교체가 실패해도 던지지 않는다 — 메시지는 이미 나갔다', async () => {
+      messageRepository.updateChannelMessageId!.mockRejectedValue(new Error('unique violation'));
+      await expect(build().resendMessage(9001)).resolves.toBeDefined();
+      expect(messageRepository.updateStatus).toHaveBeenCalledWith('wamid.OLD', 'sent', expect.anything());
+    });
+
     it('어댑터가 같은 id 를 돌려주면 옮기지 않는다', async () => {
       cloud.sendMessage.mockResolvedValue({ success: true, channelMessageId: 'wamid.OLD' });
       await build().resendMessage(9001);

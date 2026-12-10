@@ -22,6 +22,9 @@ import {
 } from '../interfaces';
 import { maskIdentifier } from '../utils/redact';
 
+/** 프로필 조회 한 번의 상한. 두 번(직접 · 대화 참여자) 까지 부르므로 웹훅 응답은 최대 약 10초 늦어진다. */
+const PROFILE_LOOKUP_TIMEOUT_MS = 5_000;
+
 interface InstagramApiResponse {
   recipient_id?: string;
   message_id?: string;
@@ -400,14 +403,16 @@ export class InstagramAdapter implements ChannelAdapter {
     try {
       const url = `${this.igBaseUrl}/${this.apiVersion}/${userId}?fields=name,username,profile_pic`;
 
+      // 웹훅 응답(저장 뒤 200) 경로 위에 있다 — 시간 제한 없이 매달리면 Meta 응답이 늦어진다.
       const response = await fetch(url, {
         headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(PROFILE_LOOKUP_TIMEOUT_MS),
       });
 
       if (!response.ok) {
         const errorBody = await response.text();
         this.logger.warn(
-          `Direct profile lookup failed for ${userId} (HTTP ${response.status}), trying conversations API. Body: ${errorBody}`,
+          `Direct profile lookup failed for ${maskIdentifier(userId)} (HTTP ${response.status}), trying conversations API. Body: ${errorBody}`,
         );
         return null;
       }
@@ -456,12 +461,13 @@ export class InstagramAdapter implements ChannelAdapter {
 
       const response = await fetch(url, {
         headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(PROFILE_LOOKUP_TIMEOUT_MS),
       });
 
       if (!response.ok) {
         const errorBody = await response.text();
         this.logger.warn(
-          `Conversation participant lookup failed for ${userId} (HTTP ${response.status}): ${errorBody}`,
+          `Conversation participant lookup failed for ${maskIdentifier(userId)} (HTTP ${response.status}): ${errorBody}`,
         );
         return null;
       }

@@ -1,5 +1,20 @@
 import { callGraph, graphRoot, GRAPH_TIMEOUT_MS } from './graph';
 
+/** 수신 미디어 다운로드 URL 이 올 수 있는 Meta 도메인. 이 밖이면 토큰을 싣지 않는다. */
+const META_MEDIA_HOST_SUFFIXES = ['.fbsbx.com', '.facebook.com', '.fbcdn.net', '.whatsapp.net'];
+
+export function isMetaMediaUrl(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  const host = parsed.hostname.toLowerCase();
+  return META_MEDIA_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
+}
+
 export interface DownloadedMedia {
   data: Buffer;
   mimeType: string;
@@ -28,8 +43,8 @@ export async function downloadWhatsAppMedia(
   const url = lookup.body?.url;
   if (!lookup.ok || typeof url !== 'string' || url === '') return null;
 
-  // URL 은 Meta 응답에서 온다. 토큰을 헤더에 싣기 전에 https 인지 본다.
-  if (!url.startsWith('https://')) return null;
+  // URL 은 Meta 응답에서 온다. 토큰을 헤더에 싣기 전에 https · Meta 도메인인지 본다.
+  if (!isMetaMediaUrl(url)) return null;
 
   let response: Response;
   try {
