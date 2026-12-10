@@ -352,6 +352,56 @@ describe('WebhookService — WhatsApp Cloud API (AXRND-188)', () => {
     });
   });
 
+  describe('대화 최신 시각', () => {
+    // textMessage 의 timestamp 1765332000 = 2025-12-10T02:00:00Z
+    it('더 새 메시지가 이미 반영된 뒤 늦게 온(재전송) 메시지는 최신 시각 · 미리보기를 되돌리지 않는다', async () => {
+      const newer = new Date('2025-12-10T03:00:00Z');
+      conversationRepository.findByChannelConversationId.mockResolvedValue({
+        ...conversation,
+        lastMessageAt: newer,
+        lastMessagePreview: '나중 메시지',
+        lastInboundAt: newer,
+        unreadCount: 1,
+      });
+
+      await service.handleWhatsAppCloudWebhook(cloudPayload({ messages: [textMessage('wamid.LATE', '앞 메시지')] }));
+
+      const update = conversationRepository.update.mock.calls[0][1] as Record<string, unknown>;
+      expect(update).not.toHaveProperty('lastMessageAt');
+      expect(update).not.toHaveProperty('lastMessagePreview');
+      expect(update).not.toHaveProperty('lastInboundAt');
+      expect(update.unreadCount).toBe(2);
+    });
+
+    it('더 새 메시지면 최신 시각 · 미리보기 · 마지막 수신 시각을 바꾼다', async () => {
+      const older = new Date('2025-12-10T01:00:00Z');
+      conversationRepository.findByChannelConversationId.mockResolvedValue({
+        ...conversation,
+        lastMessageAt: older,
+        lastInboundAt: older,
+      });
+
+      await service.handleWhatsAppCloudWebhook(cloudPayload({ messages: [textMessage('wamid.NEW', '새 메시지')] }));
+
+      const update = conversationRepository.update.mock.calls[0][1] as Record<string, unknown>;
+      expect(update.lastMessageAt).toEqual(new Date(1765332000 * 1000));
+      expect(update.lastMessagePreview).toBe('새 메시지');
+      expect(update.lastInboundAt).toEqual(new Date(1765332000 * 1000));
+    });
+
+    it('저장된 시각이 문자열이어도 비교한다 · 같은 시각이면 바꾼다', async () => {
+      conversationRepository.findByChannelConversationId.mockResolvedValue({
+        ...conversation,
+        lastMessageAt: '2025-12-10T02:00:00.000Z' as unknown as Date,
+      });
+
+      await service.handleWhatsAppCloudWebhook(cloudPayload({ messages: [textMessage('wamid.SAME', '같은 초')] }));
+
+      const update = conversationRepository.update.mock.calls[0][1] as Record<string, unknown>;
+      expect(update.lastMessagePreview).toBe('같은 초');
+    });
+  });
+
   describe('수신 미디어', () => {
     const imageMessage = {
       from: CUSTOMER,
@@ -482,6 +532,14 @@ describe('WebhookService — WhatsApp Cloud API (AXRND-188)', () => {
       });
     });
 
+    it('조회가 실패해도 갱신은 한다 — 역행 판정 · 화면 알림만 건너뛴다', async () => {
+      messageRepository.findByChannelMessageId.mockRejectedValue(new Error('db timeout'));
+      await expect(service.handleWhatsAppCloudWebhook(statusPayload('delivered'))).resolves.toBeUndefined();
+      expect(messageService.updateStatus).toHaveBeenCalledWith('wamid.OUT1', 'delivered', undefined);
+      expect(gateway.emitMessageStatusUpdate).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Status lookup failed'));
+    });
+
     it('메시지를 못 찾아도 갱신은 시도한다(기존 동작)', async () => {
       messageRepository.findByChannelMessageId.mockResolvedValue(null);
       await service.handleWhatsAppCloudWebhook(statusPayload('read'));
@@ -527,6 +585,49 @@ describe('WebhookService — WhatsApp Cloud API (AXRND-188)', () => {
           { emoji: '❤️', reactedBy: CUSTOMER_ADDR },
         ],
       });
+    });
+
+    it('반응을 바꾸면 화면에 앞의 것은 unreact, 새것은 react 로 알린다', async () => {
+      messageRepository.findByChannelMessageId.mockResolvedValue(
+        messageOf({ metadata: { reactions: [{ emoji: '👍', reactedBy: CUSTOMER_ADDR }] } }),
+      );
+
+      await service.handleWhatsAppCloudWebhook(reactionPayload('❤️'));
+
+      expect(gateway.emitMessageReaction.mock.calls).toEqual([
+        [501, { messageId: 9001, emoji: '👍', action: 'unreact', reactedBy: CUSTOMER_ADDR }],
+        [501, { messageId: 9001, emoji: '❤️', action: 'react', reactedBy: CUSTOMER_ADDR }],
+      ]);
+    });
+
+    it('같은 반응이 다시 오면(재전송) 저장 · 알림 모두 하지 않는다', async () => {
+      messageRepository.findByChannelMessageId.mockResolvedValue(
+        messageOf({ metadata: { reactions: [{ emoji: '❤️', reactedBy: CUSTOMER_ADDR }] } }),
+      );
+
+      await service.handleWhatsAppCloudWebhook(reactionPayload('❤️'));
+
+      expect(messageRepository.updateMetadata).not.toHaveBeenCalled();
+      expect(gateway.emitMessageReaction).not.toHaveBeenCalled();
+    });
+
+    it('이모지 없는 반응 지우기는 지운 이모지를 unreact 로 알린다 — 빈 이모지는 보내지 않는다', async () => {
+      messageRepository.findByChannelMessageId.mockResolvedValue(
+        messageOf({ metadata: { reactions: [{ emoji: '❤️', reactedBy: CUSTOMER_ADDR }] } }),
+      );
+
+      await service.handleWhatsAppCloudWebhook(reactionPayload());
+
+      expect(gateway.emitMessageReaction.mock.calls).toEqual([
+        [501, { messageId: 9001, emoji: '❤️', action: 'unreact', reactedBy: CUSTOMER_ADDR }],
+      ]);
+    });
+
+    it('지울 반응이 없으면 저장 · 알림 모두 하지 않는다', async () => {
+      messageRepository.findByChannelMessageId.mockResolvedValue(messageOf({ metadata: { reactions: [] } }));
+      await service.handleWhatsAppCloudWebhook(reactionPayload());
+      expect(messageRepository.updateMetadata).not.toHaveBeenCalled();
+      expect(gateway.emitMessageReaction).not.toHaveBeenCalled();
     });
 
     it('이모지 없는 반응 지우기는 그 사람의 반응만 지운다', async () => {
@@ -620,5 +721,57 @@ describe('safeFileName', () => {
 
   it('유니코드 이름은 그대로', () => {
     expect(safeFileName('검사 결과 🧾.pdf')).toBe('검사 결과 🧾.pdf');
+  });
+});
+
+describe('WebhookService — Twilio 상태 콜백 역행 차단 (실제 어댑터 매핑)', () => {
+  const statusCallback = (smsStatus: string) => ({
+    SmsStatus: smsStatus,
+    MessageSid: 'SM0001',
+    From: `whatsapp:+${CUSTOMER}`,
+    To: `whatsapp:+${BUSINESS}`,
+  });
+  let service: WebhookService;
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    service = new WebhookService(
+      {} as OmnichannelModuleOptions,
+      conversationRepository,
+      messageRepository,
+      undefined,
+      new WhatsAppAdapter({} as OmnichannelModuleOptions),
+      {} as unknown as InstagramAdapter,
+      gateway as unknown as OmnichannelGateway,
+      {} as unknown as ConversationService,
+      messageService as unknown as MessageService,
+    );
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    ['delivered', 'queued', false],
+    ['delivered', 'sent', false],
+    ['read', 'undelivered', false],
+    ['failed', 'sending', false],
+    ['sent', 'undelivered', true],
+    ['sent', 'delivered', true],
+    ['delivered', 'read', true],
+    ['pending', 'queued', true],
+  ])('현재 %s 에 Twilio %s 콜백 → 갱신 %s', async (current, smsStatus, expected) => {
+    messageRepository.findByChannelMessageId.mockResolvedValue(
+      messageOf({ channelMessageId: 'SM0001', status: current as IMessage['status'] }),
+    );
+
+    await service.handleTwilioWebhook(statusCallback(smsStatus));
+
+    if (expected) {
+      expect(messageService.updateStatus).toHaveBeenCalledWith('SM0001', expect.any(String), undefined);
+    } else {
+      expect(messageService.updateStatus).not.toHaveBeenCalled();
+    }
   });
 });

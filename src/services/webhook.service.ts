@@ -95,6 +95,13 @@ export function shouldReplaceConversationReferral(
   return !isAdReferral(existingReferral) && isAdReferral(messageReferral);
 }
 
+/** `next` 가 `current` 보다 앞서지 않는가. 현재 값이 없거나 읽을 수 없으면 true. */
+function isNotOlder(next: Date, current: Date | string | null | undefined): boolean {
+  if (!current) return true;
+  const currentMs = new Date(current).getTime();
+  return Number.isNaN(currentMs) || next.getTime() >= currentMs;
+}
+
 const STATUS_RANK: Readonly<Record<string, number>> = {
   pending: 0,
   sent: 1,
@@ -534,13 +541,18 @@ export class WebhookService {
         ? (conversation.unreadCount ?? 0) + 1
         : conversation.unreadCount ?? 0;
 
-    const updateData: Record<string, unknown> = {
-      lastMessageAt: event.message.timestamp,
-      lastMessagePreview: event.message.contentText?.substring(0, 100) ?? '[미디어]',
-      unreadCount: newUnreadCount,
-    };
+    // Cloud · Instagram 의 timestamp 는 고객이 보낸 시각이라, 실패 뒤 재전송으로 늦게 온 메시지가 더 새
+    // 메시지보다 뒤에 처리될 수 있다. 더 새로울 때만 최신 시각 · 미리보기를 바꾼다(Twilio 는 수신 시각이라
+    // 늘 새롭다).
+    const updateData: Record<string, unknown> = { unreadCount: newUnreadCount };
+    if (isNotOlder(event.message.timestamp, conversation.lastMessageAt)) {
+      updateData.lastMessageAt = event.message.timestamp;
+      updateData.lastMessagePreview = event.message.contentText?.substring(0, 100) ?? '[미디어]';
+    }
     if (event.message.direction === 'inbound') {
-      updateData.lastInboundAt = event.message.timestamp;
+      if (isNotOlder(event.message.timestamp, conversation.lastInboundAt)) {
+        updateData.lastInboundAt = event.message.timestamp;
+      }
       // Click-to-WhatsApp ad referral: copy first-touch from the message
       // metadata onto the conversation so downstream attribution (e.g. CAPI,
       // sheet exports) can read ad context per-conversation. No-op for messages
@@ -761,8 +773,15 @@ export class WebhookService {
       ? { errorCode, errorMessage }
       : undefined;
 
-    // 이미 하던 조회를 갱신 앞으로 옮겨 역행 판정에 쓴다(조회 수는 그대로다).
-    const message = await this.messageRepository.findByChannelMessageId(messageId);
+    // 이미 하던 조회를 갱신 앞으로 옮겨 역행 판정에 쓴다(조회 수는 그대로다). 조회가 실패해도 갱신은
+    // 한다 — 예전엔 갱신 뒤에 조회했으므로, 여기서 던지면 예전엔 저장되던 상태가 사라진다(Twilio 경로는
+    // 실패해도 200 이라 다시 오지 않는다). 역행 판정 · 화면 알림만 건너뛴다.
+    let message: Awaited<ReturnType<IMessageRepository['findByChannelMessageId']>> = null;
+    try {
+      message = await this.messageRepository.findByChannelMessageId(messageId);
+    } catch (error) {
+      this.logger.warn(`Status lookup failed for ${messageId}, updating without order check: ${error}`);
+    }
     if (message && isStatusRegression(message.status, status)) {
       this.logger.log(
         `Skip out-of-order status for ${messageId}: ${message.status} -> ${status}`,
@@ -820,26 +839,36 @@ export class WebhookService {
     const reactedBy = event.contactIdentifier;
     // WhatsApp 은 한 사람이 메시지 하나에 반응을 하나만 단다 — 새 반응은 앞의 것을 바꾼 것이다.
     const onePerUser = conversation.channel === 'whatsapp';
+    // 화면은 소켓 이벤트로 이모지별 수를 더하고 뺀다. 저장과 같아지게 지운 것은 unreact 로, 더한 것만
+    // react 로 알린다(같은 반응이 다시 와도 두 번 세지 않는다).
+    const removed: string[] = [];
     const removeByUser = (match: (r: { emoji: string; reactedBy: string }) => boolean) => {
       for (let i = reactions.length - 1; i >= 0; i--) {
-        if (reactions[i].reactedBy === reactedBy && match(reactions[i])) reactions.splice(i, 1);
+        if (reactions[i].reactedBy === reactedBy && match(reactions[i])) {
+          removed.push(reactions[i].emoji);
+          reactions.splice(i, 1);
+        }
       }
     };
+    let added = false;
 
     if (action === 'react') {
       if (onePerUser) removeByUser((r) => r.emoji !== emoji);
       const alreadyExists = reactions.some(r => r.emoji === emoji && r.reactedBy === reactedBy);
       if (!alreadyExists) {
         reactions.push({ emoji, reactedBy });
+        added = true;
       }
     } else if (!emoji) {
-      // 반응 지우기는 이모지 없이 온다(Cloud API) — 그 사람의 반응을 지운다.
+      // 이모지 없이 온 반응 지우기(Cloud API 등) — 그 사람의 반응을 지운다.
       removeByUser(() => true);
     } else {
-      const idx = reactions.findIndex(r => r.emoji === emoji && r.reactedBy === reactedBy);
-      if (idx >= 0) {
-        reactions.splice(idx, 1);
-      }
+      removeByUser((r) => r.emoji === emoji);
+    }
+
+    if (!added && removed.length === 0) {
+      this.logger.log(`Reaction ${action} on message ${message.id}: no change`);
+      return;
     }
 
     // Update message metadata with reactions
@@ -849,12 +878,22 @@ export class WebhookService {
 
     // Emit real-time event
     if (this.omnichannelGateway) {
-      this.omnichannelGateway.emitMessageReaction(conversation.id, {
-        messageId: message.id,
-        emoji,
-        action,
-        reactedBy: event.contactIdentifier,
-      });
+      for (const removedEmoji of removed) {
+        this.omnichannelGateway.emitMessageReaction(conversation.id, {
+          messageId: message.id,
+          emoji: removedEmoji,
+          action: 'unreact',
+          reactedBy,
+        });
+      }
+      if (added) {
+        this.omnichannelGateway.emitMessageReaction(conversation.id, {
+          messageId: message.id,
+          emoji,
+          action: 'react',
+          reactedBy,
+        });
+      }
     }
 
     this.logger.log(

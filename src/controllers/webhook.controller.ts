@@ -9,9 +9,8 @@ import {
   Logger,
   BadRequestException,
   UnauthorizedException,
-  ForbiddenException,
-  InternalServerErrorException,
   Req,
+  Res,
   Inject,
   Optional,
   Header,
@@ -22,7 +21,7 @@ import {
   ApiResponse,
   ApiExcludeEndpoint,
 } from '@nestjs/swagger';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { validateRequest } from 'twilio';
 import { WebhookService } from '../services/webhook.service';
 import { TwilioWebhookDto, MetaVerifyDto } from '../dto';
@@ -34,6 +33,16 @@ import {
 } from '../interfaces';
 import { answerHubChallenge, signatureFailureReason } from '../providers/whatsapp-cloud/signature';
 import { maskIdentifier } from '../utils/redact';
+
+/**
+ * Meta 웹훅 실패 응답. 예외를 던지지 않고 상태 코드만 정한다 — 던지면 호스트 전역 예외 필터가 받아
+ * 요청 body(고객 DM 원문 · 번호)를 오류 알림(Slack 등)에 싣고, Meta 재전송마다 같은 알림이 반복된다.
+ * 실패는 이 컨트롤러가 body 없이 로그로 남긴다.
+ */
+function reject(res: Response, status: HttpStatus, message: string): string {
+  res.status(status);
+  return message;
+}
 
 @ApiTags('Webhooks')
 @Controller('webhooks')
@@ -110,7 +119,7 @@ export class WebhookController {
   @ApiOperation({ summary: 'Meta Webhook 수신 (Instagram/Messenger)' })
   @ApiResponse({ status: 200, description: 'Webhook 처리 완료' })
   @ApiResponse({ status: 500, description: '처리 실패 — Meta 가 다시 보낸다' })
-  async handleMeta(@Body() payload: unknown) {
+  async handleMeta(@Body() payload: unknown, @Res({ passthrough: true }) res: Response) {
     this.logger.log('Received Meta webhook');
 
     // 저장을 마친 뒤에 200 을 준다(AXRND-188). 예전처럼 먼저 200 을 주면 저장이 실패한 메시지를 Meta 가
@@ -122,7 +131,7 @@ export class WebhookController {
       await this.webhookService.handleMetaWebhook(payload);
     } catch (error) {
       this.logger.error('Failed to process Meta webhook', errorText(error));
-      throw new InternalServerErrorException('Processing failed');
+      return reject(res, HttpStatus.INTERNAL_SERVER_ERROR, 'Processing failed');
     }
     return 'EVENT_RECEIVED';
   }
@@ -132,11 +141,14 @@ export class WebhookController {
   @ApiOperation({ summary: 'WhatsApp Cloud API 웹훅 등록 검증 (GET)' })
   @ApiResponse({ status: 200, description: 'Challenge 반환' })
   @ApiResponse({ status: 403, description: '검증 실패' })
-  verifyWhatsAppCloud(@Query() query: Record<string, unknown>) {
+  verifyWhatsAppCloud(
+    @Query() query: Record<string, unknown>,
+    @Res({ passthrough: true }) res: Response,
+  ) {
     const challenge = answerHubChallenge(query, this.options?.whatsappCloud?.webhookVerifyToken);
     if (challenge === null) {
       this.logger.warn('WhatsApp Cloud webhook verification failed');
-      throw new ForbiddenException('Verification failed');
+      return reject(res, HttpStatus.FORBIDDEN, 'Verification failed');
     }
     return challenge;
   }
@@ -154,27 +166,31 @@ export class WebhookController {
   @Post('whatsapp-cloud')
   @HttpCode(HttpStatus.OK)
   @ApiExcludeEndpoint()
-  async handleWhatsAppCloud(@Req() req: Request, @Body() payload: unknown) {
+  async handleWhatsAppCloud(
+    @Req() req: Request,
+    @Body() payload: unknown,
+    @Res({ passthrough: true }) res: Response,
+  ) {
     const appSecret = this.options?.whatsappCloud?.appSecret;
     const rawBody = (req as Request & { rawBody?: unknown }).rawBody;
     if (!appSecret || !Buffer.isBuffer(rawBody)) {
       this.logger.error(
         `WhatsApp Cloud 웹훅을 검증할 수 없다: ${!appSecret ? 'whatsappCloud.appSecret 미설정' : 'rawBody 없음(NestFactory.create 에 rawBody: true 필요)'}`,
       );
-      throw new InternalServerErrorException('Webhook verification is not configured');
+      return reject(res, HttpStatus.INTERNAL_SERVER_ERROR, 'Webhook verification is not configured');
     }
 
     const reason = signatureFailureReason(rawBody, req.headers['x-hub-signature-256'], appSecret);
     if (reason) {
       this.logger.warn(`Invalid WhatsApp Cloud webhook signature: ${reason}`);
-      throw new UnauthorizedException('Invalid signature');
+      return reject(res, HttpStatus.UNAUTHORIZED, 'Invalid signature');
     }
 
     try {
       await this.webhookService.handleWhatsAppCloudWebhook(payload);
     } catch (error) {
       this.logger.error('Failed to process WhatsApp Cloud webhook', errorText(error));
-      throw new InternalServerErrorException('Processing failed');
+      return reject(res, HttpStatus.INTERNAL_SERVER_ERROR, 'Processing failed');
     }
     return 'EVENT_RECEIVED';
   }

@@ -1,4 +1,4 @@
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { WebhookService } from '../services/webhook.service';
 import { TwilioWebhookDto, MetaVerifyDto } from '../dto';
 import { type OmnichannelModuleOptions } from '../interfaces';
@@ -18,8 +18,8 @@ export declare class WebhookController {
         error: string;
     }>;
     verifyMeta(query: MetaVerifyDto): string;
-    handleMeta(payload: unknown): Promise<string>;
-    verifyWhatsAppCloud(query: Record<string, unknown>): string;
+    handleMeta(payload: unknown, res: Response): Promise<string>;
+    verifyWhatsAppCloud(query: Record<string, unknown>, res: Response): string;
     /**
      * WhatsApp Cloud API 웹훅(AXRND-188).
      *
@@ -30,7 +30,7 @@ export declare class WebhookController {
      * - 서명이 없거나 틀리면 **401**.
      * - 처리 실패는 **500**: Meta 가 요청 전체를 다시 보낸다(최대 7일).
      */
-    handleWhatsAppCloud(req: Request, payload: unknown): Promise<string>;
+    handleWhatsAppCloud(req: Request, payload: unknown, res: Response): Promise<string>;
     handleTwilioStatus(req: Request, payload: unknown): Promise<{
         success: boolean;
     }>;

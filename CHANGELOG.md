@@ -9,7 +9,7 @@ All notable changes to this project will be documented in this file.
 - WhatsApp Cloud API(Meta 직결) 수신 · 발송 — `WhatsAppCloudAdapter`, `GET · POST /webhooks/whatsapp-cloud`. Twilio 와 같은 `whatsapp` 채널을 맡고, 채널마다 `whatsappProvider: 'twilio' | 'meta_cloud'` 로 고른다(없으면 `twilio`). (AXRND-188)
   - 수신: 텍스트 · 미디어 · 위치 · 연락처 · 템플릿 버튼 · 인터랙티브 응답 · 반응 · Click-to-WhatsApp referral. 대화 · 연락처 · 비즈니스 번호를 Twilio 와 같은 `whatsapp:+<숫자>` 로 만들어, 번호를 전환해도 기존 대화가 이어진다. metadata 키(`buttonPayload` · `buttonText` · `referral` · `contactName` · `contactPhone`)도 Twilio 경로와 같다.
   - 발송: 텍스트(링크면 미리보기 켬) · 이미지 · 파일(`link`) · 템플릿. 템플릿 변수는 **번호 순서**로 넣는다(문자열 정렬이면 `10` 이 `2` 앞에 선다).
-  - 서명(`X-Hub-Signature-256`)을 패키지 안에서 검증한다(fail-closed). 앱 시크릿 · rawBody 가 없으면 500, 서명이 없거나 틀리면 401, 처리 실패는 500(Meta 가 다시 보낸다).
+  - 서명(`X-Hub-Signature-256`)을 패키지 안에서 검증한다(fail-closed). 앱 시크릿 · rawBody 가 없으면 500, 서명이 없거나 틀리면 401, 처리 실패는 500(Meta 가 다시 보낸다). 실패 응답은 예외를 던지지 않고 상태 코드로만 돌려준다 — 호스트 전역 예외 필터가 요청 body(고객 번호 · 메시지)를 오류 알림에 싣지 않게 한다. 실패는 패키지 ERROR · WARN 로그로 남는다.
   - 병행 기간 중복 막기: 라우팅이 꺼진 번호는 Twilio 와 Cloud API 가 같은 수신을 둘 다 받는다. 그 번호의 `whatsappProvider` 경로로 온 수신만 저장한다. Twilio 경로도 같은 규칙을 탄다. Cloud 수신 중 채널 조회(`webhookChannelResolver`)가 예외를 던지면 500 으로 돌려 Meta 가 다시 보내게 한다(건너뛰고 200 을 주면 메시지가 사라진다).
   - 수신 미디어 다운로드 URL 은 Meta 도메인(`*.fbsbx.com` · `*.facebook.com` · `*.fbcdn.net` · `*.whatsapp.net`)일 때만 토큰을 싣는다. 연락처 공유는 `contactName` · `contactPhone` 만, 위치는 좌표 · 이름 · 주소만 metadata 에 남긴다(카드 원본은 저장하지 않는다).
 - 모듈 옵션 `whatsappCloud`(앱 시크릿 · 검증 토큰 · 기본 토큰), `mediaUploader`(id 로 온 수신 미디어를 패키지가 내려받아 넘기면 호스트가 올린다), `whatsappCloudTemplateResolver`(ContentSid → Cloud 템플릿).
@@ -20,13 +20,16 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- `POST /webhooks/meta`(Instagram): 저장을 마친 뒤 200 을 주고, 실패는 500 으로 돌려 Meta 가 다시 보내게 한다. 예전에는 먼저 200 을 줘서 저장이 실패한 메시지가 그대로 사라졌다. 이미 저장된 메시지는 메시지 id 로 건너뛰므로 재전송은 안전하다. (DEV-236 의 실패 처리는 그대로 — rejection 이 새지 않는다.) 첫 메시지의 Instagram 프로필 조회가 이 응답 경로 위에 있어, 조회마다 5초 상한을 걸었다(두 번까지 — 응답은 최대 약 10초 늦어진다).
+- `POST /webhooks/meta`(Instagram): 저장을 마친 뒤 200 을 주고, 실패는 500 으로 돌려 Meta 가 다시 보내게 한다. 예전에는 먼저 200 을 줘서 저장이 실패한 메시지가 그대로 사라졌다. 500 은 예외가 아니라 상태 코드로 돌려준다 — 호스트 전역 예외 필터의 5xx 알림이 요청 body(Instagram DM 원문)를 Slack 등에 싣고 재전송마다 반복하지 않게 한다(실패는 `Failed to process Meta webhook` ERROR 로그로 남는다). 이미 저장된 메시지는 메시지 id 로 건너뛰므로 재전송은 안전하다. (DEV-236 의 실패 처리는 그대로 — rejection 이 새지 않는다.) 첫 메시지의 Instagram 프로필 조회가 이 응답 경로 위에 있어, 조회마다 5초 상한을 걸었다(두 번까지 — 응답은 최대 약 10초 늦어진다).
 - 상태 콜백이 앞선 상태를 덮지 않는다: 늦게 온 `delivered` 가 `read` 를, `failed` 가 `read` 를, `sent` 가 `failed` 를 덮지 않는다. 같은 상태 반복과 `failed` 뒤의 `delivered` · `read` 는 받는다. 조회를 갱신 앞으로 옮겼을 뿐 쿼리 수는 그대로다.
-- 반응: WhatsApp 대화는 한 사람의 새 반응이 앞의 반응을 바꾼다(WhatsApp 은 한 사람에 하나). 이모지 없는 반응 지우기(Cloud API)는 그 사람의 반응을 지운다. Instagram 은 그대로.
+- 반응: WhatsApp 대화는 한 사람의 새 반응이 앞의 반응을 바꾼다(WhatsApp 은 한 사람에 하나). 이모지 없이 온 반응 지우기(Cloud API 등)는 그 사람의 반응을 지운다 — Instagram 도 같다(예전엔 이모지 없이 온 지우기가 아무것도 지우지 못했다). Instagram 은 여러 반응을 쌓는 것은 그대로.
+- 반응 소켓 이벤트(`message:reaction`)가 저장과 같아지게: 바뀌거나 지워진 이모지는 각각 `unreact` 로, 새로 더한 이모지만 `react` 로 보낸다. 같은 반응이 다시 오면(재전송) 저장 · 이벤트 모두 하지 않는다. 이모지가 빈 `unreact` 이벤트는 보내지 않는다. 이벤트 모양 `{messageId, emoji, action, reactedBy}` 는 그대로다.
 - `/webhooks/meta` 로 `whatsapp_business_account` 웹훅이 오면 처리하지 않고 경로를 바꾸라는 경고를 남긴다.
 
 ### Fixed
 
+- 실패 뒤 재전송으로 늦게 온 메시지가 대화의 최신 시각 · 미리보기 · 마지막 수신 시각(`lastMessageAt` · `lastMessagePreview` · `lastInboundAt`)을 과거로 되돌리던 것. 더 새로울 때만 바꾼다(안 읽음 수는 그대로 더한다). Cloud API · Instagram 의 timestamp 는 고객이 보낸 시각이라 순서가 뒤바뀔 수 있다.
+- 상태 콜백 앞의 메시지 조회가 실패하면 갱신까지 건너뛰던 것 — 조회 실패는 경고만 남기고 갱신한다(역행 판정 · 화면 알림만 빠진다).
 - 재발송(`resendMessage`)이 새 메시지 id 를 저장하지 않아, 재발송한 메시지의 이후 상태 콜백(전달 · 실패)이 어느 행에도 닿지 않던 것. 저장소가 `updateChannelMessageId` 를 구현하면 새 id 로 옮기고 그 id 로 상태를 갱신한다. 구현하지 않으면 지금처럼 동작하고 경고를 남긴다.
 - Twilio Messaging API 실패의 `errorCode` 자리에 HTTP status(400 · 429)가 들어가지 않게 한다 — 공급사 코드만 싣는다.
 - 로그에 고객 정보가 남던 것: 번호 · Instagram 사용자 id 는 끝 4자리만(`maskIdentifier`, 프로필 조회 실패 로그 포함), 템플릿 실패 로그는 변수 값 대신 키만, 알 수 없는 Twilio 웹훅은 본문 대신 키 이름만, 대화 이름 채움 · Instagram username 로그는 이름을 빼고 대화 id 만 남긴다.
@@ -39,6 +42,10 @@ All notable changes to this project will be documented in this file.
 - Cloud API 번호는 `syncMessages` 가 아무것도 가져오지 않는다(목록 조회 API 가 없다). 수신 기록은 웹훅이 유일한 원천이다.
 - `from`(전화번호) 없이 오는 메시지(사용자 이름 BSUID 전용 고객)는 아직 저장하지 않고 건너뛴다. 모양을 실측한 뒤 다룬다.
 - `messaging_account_id` 는 `whatsappCloud.messagingAccountId` 를 설정했을 때만 싣는다. 실번호 왕복(P2)에서 필요 여부를 확인한다.
+- **호스트가 `webhooks/twilio` 라우트에 붙인 미들웨어는 Cloud 수신을 타지 않는다.** 수신거부 키워드(STOP · START), 통화 동의 응답, 상태 실패 감지 · 알림, 상태 콜백 동시성 제한처럼 Twilio 폼 body 를 읽는 처리는 `/webhooks/whatsapp-cloud` 에 없다. 번호를 `meta_cloud` 로 돌리기 전에 Cloud 수신에도 같은 처리를 붙인다 — 붙이지 않으면 그 번호의 STOP 이 수신거부로 반영되지 않는다.
+- 전환 순서: 두 resolver 결과에 `whatsappProvider: 'meta_cloud'` 를 넣는다 → 호스트 resolver 캐시가 모든 인스턴스에서 만료되기를 기다린다 → 그다음 번호의 수신 라우팅을 Cloud API 로 옮긴다. 경로가 설정과 다른 수신은 200 으로 버려지므로(병행 중복 막기), 캐시가 옛 값을 들고 있는 동안 옮기면 그 사이 수신이 사라진다.
+- Cloud API 오류 코드(13xxxx)가 Twilio 코드와 같은 `errorCode` 칸에 실린다. Twilio 코드표만 아는 호스트 로직(실패 사유 표시 · 대량 발송 일시정지)은 `classifyWhatsAppError` · `shouldPauseBulkSend` 로 바꾼다.
+- `updateChannelMessageId` 를 구현할 때는, 이 메시지 id 를 사본으로 들고 FK 없이 맞춰 보는 호스트 표(발송 이력 · 대량 발송 수신자 · 알림 기록 등)도 같은 트랜잭션에서 옮긴다. 메시지 행만 바꾸면 그 표는 재발송한 메시지를 찾지 못한다.
 - 이미 `meta_cloud` 로 설정했는데 `WhatsAppCloudAdapter` 가 주입되지 않으면 발송은 Twilio 로 떨어지지 않고 BadRequest 로 거부한다.
 - `whatsappProvider` 는 `webhookChannelResolver` 결과(수신 거르기)와 `channelCredentialsResolver` 결과(발송 어댑터 선택) 양쪽에 **같은 값**으로 채운다. 어긋나면 반쪽 전환이 된다.
 - `mediaUploader` 는 저장소 키를 `channelMessageId` 로 정한다. Meta 재전송이 처리 중인 요청과 겹치면 같은 미디어가 두 번 올라올 수 있는데, 같은 키에 덮어쓰면 참조 없는 객체가 쌓이지 않는다. `fileName` 은 고객이 정한 값을 경로 구분자 · 제어문자를 빼고 200자까지 넘긴다.
