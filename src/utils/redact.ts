@@ -18,13 +18,13 @@ export function maskIdentifier(value: string | null | undefined): string {
 
 /**
  * 로그에 실을 남의 문자열(호스트 훅이 던진 오류 메시지 등)에서 번호처럼 보이는 숫자열(6자리 이상)을 끝 4자리만
- * 남기고 가린다 — 호스트 오류 메시지에 고객 번호가 실려 와도 패키지 로그에는 남기지 않는다. 300자에서 자른다.
+ * 남기고 가린다 — 호스트 오류 메시지에 고객 번호가 실려 와도 패키지 로그에는 남기지 않는다. 기본 300자에서 자른다.
  *
  * - `write failed for whatsapp:+12025550142` → `write failed for whatsapp:+*******0142`
  */
-export function redactDigits(text: string): string {
+export function redactDigits(text: string, maxLength = 300): string {
   const masked = text.replace(/\d{6,}/g, (digits) => `${'*'.repeat(digits.length - 4)}${digits.slice(-4)}`);
-  return masked.length > 300 ? `${masked.slice(0, 300)}…` : masked;
+  return masked.length > maxLength ? `${masked.slice(0, maxLength)}…` : masked;
 }
 
 /**
