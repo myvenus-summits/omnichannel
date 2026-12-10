@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.maskIdentifier = maskIdentifier;
+exports.redactDigits = redactDigits;
 exports.safeFileName = safeFileName;
 /**
  * 로그용 식별자 가리기 — 고객 전화번호 · Instagram 사용자 id 를 로그에 그대로 남기지 않는다.
@@ -20,6 +21,16 @@ function maskIdentifier(value) {
     if (body.length <= 4)
         return `${prefix}${'*'.repeat(body.length)}`;
     return `${prefix}${'*'.repeat(body.length - 4)}${body.slice(-4)}`;
+}
+/**
+ * 로그에 실을 남의 문자열(호스트 훅이 던진 오류 메시지 등)에서 번호처럼 보이는 숫자열(6자리 이상)을 끝 4자리만
+ * 남기고 가린다 — 호스트 오류 메시지에 고객 번호가 실려 와도 패키지 로그에는 남기지 않는다. 300자에서 자른다.
+ *
+ * - `write failed for whatsapp:+12025550142` → `write failed for whatsapp:+*******0142`
+ */
+function redactDigits(text) {
+    const masked = text.replace(/\d{6,}/g, (digits) => `${'*'.repeat(digits.length - 4)}${digits.slice(-4)}`);
+    return masked.length > 300 ? `${masked.slice(0, 300)}…` : masked;
 }
 /**
  * 고객이 정한 파일명 → 호스트에 넘길 값. 경로 구분자 · 제어문자를 빼고 이름만, 200자까지.

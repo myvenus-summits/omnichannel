@@ -23,7 +23,7 @@ import {
 } from '../interfaces';
 import type { InstagramWebhookDto } from '../dto/instagram-webhook.dto';
 import { isUniqueViolation } from './unique-violation';
-import { maskIdentifier, safeFileName } from '../utils/redact';
+import { maskIdentifier, redactDigits, safeFileName } from '../utils/redact';
 import { classifyWhatsAppError } from '../providers/whatsapp-error-codes';
 
 /**
@@ -42,8 +42,9 @@ function stringOrNull(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
+/** 호스트 훅이 던진 오류를 로그에 실을 문자열로 — 번호처럼 보이는 숫자열은 가린다. */
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return redactDigits(error instanceof Error ? error.message : String(error));
 }
 
 /** 훅 이벤트의 본문 · 버튼 칸 — 저장된 메시지에서 꺼낸다(처음 부를 때와 다시 부를 때가 같다). */

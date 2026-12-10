@@ -429,12 +429,21 @@ describe('WebhookService — 수신 · 상태 이벤트 훅 (AXRND-501)', () => 
       expect(onInboundMessage).toHaveBeenCalledTimes(1);
     });
 
-    it('실패 로그에 고객 번호 · 본문을 남기지 않는다', async () => {
-      onInboundMessage.mockRejectedValueOnce(new Error('opt-out update failed'));
+    it('실패 로그에 고객 번호 · 본문을 남기지 않는다 — 호스트 오류 메시지에 번호가 실려 와도 가린다', async () => {
+      onInboundMessage.mockRejectedValueOnce(new Error(`opt-out update failed for ${CUSTOMER_ADDR}`));
       await expect(service.handleWhatsAppCloudWebhook(cloudText('STOP please'))).rejects.toThrow();
       const logged = errorSpy.mock.calls.map((c) => String(c[0])).join('\n');
       expect(logged).not.toContain(CUSTOMER);
       expect(logged).not.toContain('STOP please');
+      expect(logged).toContain('opt-out update failed for whatsapp:+*******0142');
+    });
+
+    it('상태 훅 실패 로그도 번호를 가린다', async () => {
+      messageRepository.findByChannelMessageId.mockResolvedValue(null);
+      onMessageStatus.mockRejectedValueOnce(new Error(`no row for ${CUSTOMER}`));
+      await expect(service.handleWhatsAppCloudWebhook(cloudStatus('failed', { errors: [{ code: 131026 }] }))).rejects.toThrow();
+      const logged = errorSpy.mock.calls.map((c) => String(c[0])).join('\n');
+      expect(logged).not.toContain(CUSTOMER);
     });
   });
 
