@@ -4,6 +4,22 @@
 
 export type ChannelType = 'whatsapp' | 'instagram' | 'line';
 
+/**
+ * WhatsApp 을 어느 공급사 경로로 주고받는지. 번호(채널 설정) 단위로 정한다(AXRND-188).
+ * 값이 없으면 `twilio` 다 — 호스트가 이 값을 넣기 전에는 동작이 바뀌지 않는다.
+ */
+export type WhatsAppProvider = 'twilio' | 'meta_cloud';
+
+/**
+ * 공급사가 URL 대신 id 로 준 수신 미디어(WhatsApp Cloud API). 다운로드 URL 은 5분 뒤 만료되고 토큰이
+ * 있어야 열리므로, 서비스 계층이 받자마자 내려받아 호스트의 `mediaUploader` 에 넘긴다.
+ */
+export interface InboundMediaRef {
+  id: string;
+  mimeType?: string;
+  fileName?: string;
+}
+
 export type ConversationStatus = 'open' | 'closed' | 'snoozed';
 
 export type MessageDirection = 'inbound' | 'outbound';
@@ -35,6 +51,11 @@ export interface SendMessageResult {
   success: boolean;
   channelMessageId?: string;
   error?: string;
+  /**
+   * 공급사 오류 코드(Twilio 63xxx · Cloud API 13xxxx). 분류는 `classifyWhatsAppError`.
+   * @since 1.11.0
+   */
+  errorCode?: number;
 }
 
 export interface NormalizedMessage {
@@ -44,6 +65,8 @@ export interface NormalizedMessage {
   contentType: MessageContentType;
   contentText?: string;
   contentMediaUrl?: string;
+  /** URL 대신 id 로 온 미디어(Cloud API). 있으면 `contentMediaUrl` 은 비어 있다. */
+  mediaRef?: InboundMediaRef;
   replyToExternalId?: string;
   timestamp: Date;
   metadata?: Record<string, unknown>;

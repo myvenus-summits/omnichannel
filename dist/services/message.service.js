@@ -18,8 +18,10 @@ const common_1 = require("@nestjs/common");
 const interfaces_1 = require("../interfaces");
 const whatsapp_adapter_1 = require("../adapters/whatsapp.adapter");
 const instagram_adapter_1 = require("../adapters/instagram.adapter");
+const whatsapp_cloud_adapter_1 = require("../adapters/whatsapp-cloud.adapter");
 const conversation_service_1 = require("./conversation.service");
 const unique_violation_1 = require("./unique-violation");
+const send_1 = require("../providers/whatsapp-cloud/send");
 const CHANNEL_MESSAGE_LIMITS = {
     whatsapp: 1024,
     instagram: 1000,
@@ -59,13 +61,47 @@ let MessageService = MessageService_1 = class MessageService {
     whatsappAdapter;
     instagramAdapter;
     conversationService;
+    whatsappCloudAdapter;
     logger = new common_1.Logger(MessageService_1.name);
-    constructor(messageRepository, moduleOptions, whatsappAdapter, instagramAdapter, conversationService) {
+    constructor(messageRepository, moduleOptions, whatsappAdapter, instagramAdapter, conversationService, whatsappCloudAdapter) {
         this.messageRepository = messageRepository;
         this.moduleOptions = moduleOptions;
         this.whatsappAdapter = whatsappAdapter;
         this.instagramAdapter = instagramAdapter;
         this.conversationService = conversationService;
+        this.whatsappCloudAdapter = whatsappCloudAdapter;
+    }
+    /**
+     * 대화 채널 + 채널 설정의 `whatsappProvider` 로 어댑터를 고른다(AXRND-188 C1).
+     *
+     * `meta_cloud` 인데 Cloud 어댑터가 없으면(모듈 배선 누락) Twilio 로 조용히 떨어지지 않고 던진다 —
+     * 전환한 번호로 Twilio 가 보내면 sender 를 지운 뒤에는 전부 실패하고, 그 전에는 Twilio 요금이 나간다.
+     */
+    adapterFor(channel, credentials) {
+        if (channel === 'instagram')
+            return { adapter: this.instagramAdapter, provider: null };
+        if (credentials?.whatsappProvider === 'meta_cloud') {
+            if (!this.whatsappCloudAdapter) {
+                throw new common_1.BadRequestException('whatsappProvider=meta_cloud 인데 WhatsAppCloudAdapter 가 등록되지 않았다');
+            }
+            return { adapter: this.whatsappCloudAdapter, provider: 'meta_cloud' };
+        }
+        return { adapter: this.whatsappAdapter, provider: 'twilio' };
+    }
+    /**
+     * 호스트가 넘긴 템플릿 값(지금은 Twilio ContentSid)을 Cloud API 템플릿으로 바꾼다.
+     * `cloud:<언어>:<이름>` 으로 넘겼으면 그대로 쓴다.
+     */
+    async resolveCloudTemplate(templateId, variables, context) {
+        const direct = (0, send_1.parseCloudTemplateId)(templateId);
+        if (direct)
+            return direct;
+        const resolver = this.moduleOptions?.whatsappCloudTemplateResolver;
+        const resolved = resolver ? await resolver(templateId, variables, context) : null;
+        if (!resolved) {
+            throw new common_1.BadRequestException(`Cloud API 템플릿 대응이 없다(templateId=${templateId}) — whatsappCloudTemplateResolver 를 확인한다`);
+        }
+        return resolved;
     }
     /**
      * channelConfigId로 동적 credentials 조회
@@ -124,11 +160,16 @@ let MessageService = MessageService_1 = class MessageService {
             }
         }
         let result;
-        const adapter = conversation.channel === 'instagram'
-            ? this.instagramAdapter
-            : this.whatsappAdapter;
+        const { adapter, provider } = this.adapterFor(conversation.channel, credentials);
+        let cloudTemplate = null;
         if (dto.contentType === 'template' && dto.templateId) {
-            result = await adapter.sendTemplateMessage(conversation.contactIdentifier, dto.templateId, dto.templateVariables ?? {}, credentials);
+            if (provider === 'meta_cloud' && this.whatsappCloudAdapter) {
+                cloudTemplate = await this.resolveCloudTemplate(dto.templateId, dto.templateVariables ?? {}, { channelConfigId: conversation.channelConfigId ?? null, clinicId: conversation.clinicId ?? null });
+                result = await this.whatsappCloudAdapter.sendTemplate(conversation.contactIdentifier, cloudTemplate, dto.templateVariables ?? {}, credentials);
+            }
+            else {
+                result = await adapter.sendTemplateMessage(conversation.contactIdentifier, dto.templateId, dto.templateVariables ?? {}, credentials);
+            }
         }
         else {
             const messageType = dto.contentType === 'text'
@@ -192,7 +233,11 @@ let MessageService = MessageService_1 = class MessageService {
                 // 어느 마스터에서 왔는지 되짚을 수 없다(문구가 개정되면 더더욱).
                 // 호출부는 수동(CRM 템플릿 모달)·자동(예약 알림 등) 모두 이미 templateId 를 넘긴다.
                 metadata: dto.contentType === 'template' && dto.templateId
-                    ? { templateSid: dto.templateId }
+                    ? {
+                        templateSid: dto.templateId,
+                        // Cloud API 로 보냈으면 실제로 나간 템플릿(이름 + 언어)도 남긴다.
+                        ...(cloudTemplate ? { cloudTemplate: (0, send_1.encodeCloudTemplateId)(cloudTemplate) } : {}),
+                    }
                     : null,
             });
         }
@@ -262,7 +307,8 @@ let MessageService = MessageService_1 = class MessageService {
             channelMessages = await this.instagramAdapter.fetchConversationMessages(conversation.contactIdentifier, credentials);
         }
         else {
-            channelMessages = await this.whatsappAdapter.fetchMessages(conversation.contactIdentifier, { limit: 200 }, credentials);
+            // Cloud API 번호는 목록 조회 API 가 없어 빈 배열이 온다(웹훅이 유일한 원천).
+            channelMessages = await this.adapterFor(channel, credentials).adapter.fetchMessages(conversation.contactIdentifier, { limit: 200 }, credentials);
         }
         let synced = 0;
         let newestSyncedTimestamp = null;
@@ -353,9 +399,7 @@ let MessageService = MessageService_1 = class MessageService {
         }
         const conversation = await this.conversationService.findOne(original.conversationId);
         const credentials = await this.resolveCredentials(conversation.channelConfigId);
-        const adapter = conversation.channel === 'instagram'
-            ? this.instagramAdapter
-            : this.whatsappAdapter;
+        const { adapter } = this.adapterFor(conversation.channel, credentials);
         const messageType = original.contentType === 'text'
             ? 'text'
             : original.contentType === 'image'
@@ -369,12 +413,26 @@ let MessageService = MessageService_1 = class MessageService {
         if (!result.success) {
             throw new common_1.BadRequestException(`Failed to resend message: ${result.error}`);
         }
+        // 재발송은 새 메시지 id 를 받는다. 그 id 로 행을 옮기지 않으면 이후 상태 콜백(전달 · 실패)이 어느 행에도
+        // 닿지 않아, 재발송한 메시지가 '보냄'에 멈추고 다시 실패해도 화면에 안 보인다.
+        let trackedId = original.channelMessageId;
+        const newId = result.channelMessageId;
+        if (newId && newId !== original.channelMessageId) {
+            if (this.messageRepository.updateChannelMessageId) {
+                await this.messageRepository.updateChannelMessageId(original.id, newId);
+                trackedId = newId;
+            }
+            else {
+                this.logger.warn(`Message ${messageId} resent as ${newId}, but messageRepository.updateChannelMessageId is not implemented — ` +
+                    'later status callbacks for the resent message will not be recorded');
+            }
+        }
         // Clear error metadata and mark as sent
-        await this.messageRepository.updateStatus(original.channelMessageId, 'sent', {
+        await this.messageRepository.updateStatus(trackedId, 'sent', {
             errorCode: undefined,
             errorMessage: undefined,
         });
-        this.logger.log(`Message ${messageId} resent successfully (new SID: ${result.channelMessageId})`);
+        this.logger.log(`Message ${messageId} resent successfully (new id: ${newId})`);
         return this.findOne(messageId);
     }
 };
@@ -384,8 +442,10 @@ exports.MessageService = MessageService = MessageService_1 = __decorate([
     __param(0, (0, common_1.Inject)(interfaces_1.MESSAGE_REPOSITORY)),
     __param(1, (0, common_1.Optional)()),
     __param(1, (0, common_1.Inject)(interfaces_1.OMNICHANNEL_MODULE_OPTIONS)),
+    __param(5, (0, common_1.Optional)()),
     __metadata("design:paramtypes", [Object, Object, whatsapp_adapter_1.WhatsAppAdapter,
         instagram_adapter_1.InstagramAdapter,
-        conversation_service_1.ConversationService])
+        conversation_service_1.ConversationService,
+        whatsapp_cloud_adapter_1.WhatsAppCloudAdapter])
 ], MessageService);
 //# sourceMappingURL=message.service.js.map

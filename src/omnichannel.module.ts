@@ -8,6 +8,7 @@ import {
 // Adapters
 import { WhatsAppAdapter } from './adapters/whatsapp.adapter';
 import { InstagramAdapter } from './adapters/instagram.adapter';
+import { WhatsAppCloudAdapter } from './adapters/whatsapp-cloud.adapter';
 
 // Gateways
 import { OmnichannelGateway } from './gateways';
@@ -120,6 +121,7 @@ export class OmnichannelModule {
         WebhookService,
         QuickReplyService,
         WhatsAppAdapter,
+        WhatsAppCloudAdapter,
         InstagramAdapter,
         ...(options.enableWebSocket !== false ? [OmnichannelGateway] : []),
       ],
@@ -228,6 +230,7 @@ export class OmnichannelModule {
           inject: [OMNICHANNEL_MODULE_OPTIONS],
         },
         WhatsAppAdapter,
+        WhatsAppCloudAdapter,
         InstagramAdapter,
         OmnichannelGateway,
         ConversationService,
@@ -261,6 +264,7 @@ export class OmnichannelModule {
         MASTER_TEMPLATE_REPOSITORY,
         DEPLOYMENT_REPOSITORY,
         WhatsAppAdapter,
+        WhatsAppCloudAdapter,
         InstagramAdapter,
         OmnichannelGateway,
       ],
@@ -307,6 +311,7 @@ export class OmnichannelModule {
   ): Provider[] {
     const providers: Provider[] = [
       WhatsAppAdapter,
+      WhatsAppCloudAdapter,
       InstagramAdapter,
       ConversationService,
       MessageService,

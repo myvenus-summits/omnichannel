@@ -1002,7 +1002,9 @@ Content-Type: application/json
 |--------|----------|------|
 | `POST` | `/webhooks/twilio` | Twilio 웹훅 수신 |
 | `GET` | `/webhooks/meta` | Meta 웹훅 검증 |
-| `POST` | `/webhooks/meta` | Meta 웹훅 수신 |
+| `POST` | `/webhooks/meta` | Meta 웹훅 수신 (Instagram). 저장을 마친 뒤 200, 실패는 500 |
+| `GET` | `/webhooks/whatsapp-cloud` | WhatsApp Cloud API 웹훅 검증 |
+| `POST` | `/webhooks/whatsapp-cloud` | WhatsApp Cloud API 웹훅 수신. 서명을 패키지가 검증한다 |
 
 ---
 
@@ -1114,6 +1116,39 @@ const result = await messageService.sendMessage(conversationId, {
 // 클라이언트용 토큰 발급
 const token = await whatsAppAdapter.generateAccessToken('user-identity');
 ```
+
+### WhatsApp (Cloud API — Meta 직결)
+
+`@since 1.11.0`. Twilio 와 같은 `whatsapp` 채널을 맡고, 채널(번호)마다 `whatsappProvider` 로 고른다.
+값이 없으면 `twilio` 라서 기존 채널은 아무것도 바뀌지 않는다.
+
+#### 연동 체크리스트
+
+1. **rawBody**: `NestFactory.create(AppModule, { rawBody: true })` 또는 `/webhooks/whatsapp-cloud` 요청의
+   `req.rawBody` 에 원본 `Buffer` 를 남긴다. 없으면 모든 요청을 500 으로 거부한다(서명을 검증할 수 없다).
+2. **인증 미들웨어**: JWT 등으로 `/webhooks/*` 를 막고 있으면 `/webhooks/whatsapp-cloud` 를 허용 목록에 넣는다.
+   서명은 패키지가 검증하므로 호스트 Meta 서명 미들웨어를 이 경로에 걸 필요는 없다.
+3. **모듈 옵션** `whatsappCloud`: `appSecret` · `webhookVerifyToken` (앱 단위), 필요하면 기본 `accessToken`.
+4. **채널 설정**: `webhookChannelResolver` · `channelCredentialsResolver` 결과에
+   `whatsappProvider: 'meta_cloud'` 와 `whatsappCloud: { phoneNumberId, accessToken? }`.
+   수신 경로 식별자는 Twilio 와 같은 `whatsapp:+<숫자>` (비즈니스 번호) 다.
+5. **미디어** `mediaUploader`: Cloud API 는 수신 미디어를 URL 이 아니라 id 로 준다. 패키지가 내려받아
+   바이트를 넘기면 호스트가 저장소에 올리고 URL 을 돌려준다. 없으면 `metadata.mediaId` 만 남는다.
+6. **템플릿** `whatsappCloudTemplateResolver`: 호스트가 넘기는 템플릿 값(Twilio ContentSid)을
+   Cloud API 템플릿(이름 + 언어 + 구성 요소)으로 바꾼다. `cloud:<언어>:<이름>` 으로 넘기면 거치지 않는다.
+7. Meta 앱 웹훅 콜백을 `https://<호스트>/webhooks/whatsapp-cloud` 로 등록하고 `messages` field 를 구독한다.
+
+#### 병행 기간 중복 막기
+
+라우팅이 꺼진 번호는 Twilio 와 Cloud API 앱이 같은 메시지를 둘 다 받는다. 수신은 그 번호의
+`whatsappProvider` 와 같은 경로로 온 것만 저장하고, 다른 경로로 온 것은 버린다. 상태 콜백은 메시지 id 로
+찾으므로 경로를 가리지 않는다.
+
+#### 오류 분류
+
+`classifyWhatsAppError(code)` 가 Twilio(63xxx) · Cloud API(13xxxx) 코드를 같은 분류(`outside_window` ·
+`rate_limited` · `marketing_not_delivered` …)로 접는다. 대량 발송 일시정지 판정은
+`shouldPauseBulkSend(category)`. 발송 실패 결과(`SendMessageResult.errorCode`)에 코드가 실린다.
 
 ### Instagram DM (Meta)
 

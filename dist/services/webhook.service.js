@@ -17,14 +17,17 @@ exports.WebhookService = void 0;
 exports.isPlaceholderContactName = isPlaceholderContactName;
 exports.isAdReferral = isAdReferral;
 exports.shouldReplaceConversationReferral = shouldReplaceConversationReferral;
+exports.isStatusRegression = isStatusRegression;
 const common_1 = require("@nestjs/common");
 const whatsapp_adapter_1 = require("../adapters/whatsapp.adapter");
 const instagram_adapter_1 = require("../adapters/instagram.adapter");
+const whatsapp_cloud_adapter_1 = require("../adapters/whatsapp-cloud.adapter");
 const omnichannel_gateway_1 = require("../gateways/omnichannel.gateway");
 const conversation_service_1 = require("./conversation.service");
 const message_service_1 = require("./message.service");
 const interfaces_1 = require("../interfaces");
 const unique_violation_1 = require("./unique-violation");
+const redact_1 = require("../utils/redact");
 /**
  * 아직 "실명"이 아닌 대화 이름인지 판정한다.
  *
@@ -91,6 +94,36 @@ function shouldReplaceConversationReferral(existingReferral, messageReferral) {
         return true;
     return !isAdReferral(existingReferral) && isAdReferral(messageReferral);
 }
+const STATUS_RANK = {
+    pending: 0,
+    sent: 1,
+    delivered: 2,
+    read: 3,
+};
+/**
+ * 늦게 도착한 상태 콜백이 앞선 상태를 덮는지 판정한다.
+ *
+ * 상태 콜백은 순서가 바뀌어 올 수 있다(Cloud API 는 메시지당 최대 3개 — sent · delivered · read).
+ * 덮으면 '읽음'이던 메시지가 '전달'로 돌아간다.
+ *
+ * - `failed` 는 `read` 위에만 못 덮는다(읽힌 메시지의 실패는 사실이 아니다).
+ * - `failed` 뒤의 `pending` · `sent` 는 역행이다. 뒤의 `delivered` · `read` 는 실제로 닿았다는 뜻이라 받는다.
+ * - 같은 상태가 다시 오는 것은 역행이 아니다(오류 정보 갱신을 막지 않는다).
+ * - 모르는 현재 상태는 막지 않는다.
+ */
+function isStatusRegression(current, next) {
+    if (!current || current === next)
+        return false;
+    if (next === 'failed')
+        return current === 'read';
+    if (current === 'failed')
+        return (STATUS_RANK[next] ?? 0) <= STATUS_RANK.sent;
+    const currentRank = STATUS_RANK[current];
+    const nextRank = STATUS_RANK[next];
+    if (currentRank === undefined || nextRank === undefined)
+        return false;
+    return nextRank < currentRank;
+}
 let WebhookService = WebhookService_1 = class WebhookService {
     options;
     conversationRepository;
@@ -101,12 +134,13 @@ let WebhookService = WebhookService_1 = class WebhookService {
     omnichannelGateway;
     conversationService;
     messageService;
+    whatsappCloudAdapter;
     logger = new common_1.Logger(WebhookService_1.name);
     appUrl;
     metaWebhookVerifyToken;
     webhookChannelResolver;
     mediaUrlTransformer;
-    constructor(options, conversationRepository, messageRepository, contactChannelRepository, whatsappAdapter, instagramAdapter, omnichannelGateway, conversationService, messageService) {
+    constructor(options, conversationRepository, messageRepository, contactChannelRepository, whatsappAdapter, instagramAdapter, omnichannelGateway, conversationService, messageService, whatsappCloudAdapter) {
         this.options = options;
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
@@ -116,6 +150,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
         this.omnichannelGateway = omnichannelGateway;
         this.conversationService = conversationService;
         this.messageService = messageService;
+        this.whatsappCloudAdapter = whatsappCloudAdapter;
         this.appUrl = options?.appUrl ?? '';
         this.metaWebhookVerifyToken = options?.meta?.webhookVerifyToken ?? '';
         this.webhookChannelResolver = options?.webhookChannelResolver ?? null;
@@ -135,7 +170,31 @@ let WebhookService = WebhookService_1 = class WebhookService {
             this.logger.warn('Could not parse Twilio webhook payload');
             return;
         }
-        await this.processEvent(event, 'whatsapp', preResolvedConfig);
+        await this.processEvent(event, 'whatsapp', preResolvedConfig, 'twilio');
+    }
+    /**
+     * WhatsApp Cloud API 웹훅 — 서명은 컨트롤러가 이미 검증했다(AXRND-188).
+     *
+     * 한 요청의 이벤트를 **순서대로** 처리한다. 같은 고객의 메시지 둘이 동시에 처리되면 대화가 두 개
+     * 생길 수 있다. 처리 중 오류는 삼키지 않고 올린다 — 컨트롤러가 200 이 아닌 응답을 주고 Meta 가 요청
+     * 전체를 다시 보낸다(최대 7일). 이미 저장된 메시지는 메시지 id 로 건너뛰므로 다시 받아도 안전하다.
+     */
+    async handleWhatsAppCloudWebhook(payload) {
+        if (!this.whatsappCloudAdapter) {
+            throw new Error('WhatsAppCloudAdapter 가 등록되지 않았다');
+        }
+        const { events, skipped } = this.whatsappCloudAdapter.parseWebhookEvents(payload);
+        if (skipped.length > 0) {
+            const counts = new Map();
+            for (const item of skipped) {
+                const key = [item.reason, item.field, item.messageType].filter(Boolean).join(' / ');
+                counts.set(key, (counts.get(key) ?? 0) + 1);
+            }
+            this.logger.warn(`WhatsApp Cloud 웹훅에서 건너뛴 항목: ${[...counts].map(([k, n]) => `${k} ×${n}`).join(', ')}`);
+        }
+        for (const { event } of events) {
+            await this.processEvent(event, 'whatsapp', undefined, 'meta_cloud');
+        }
     }
     async handleMetaWebhook(payload) {
         this.logger.log('Processing Meta webhook');
@@ -143,6 +202,11 @@ let WebhookService = WebhookService_1 = class WebhookService {
         // Determine if this is Instagram or Messenger webhook
         if (metaPayload.object === 'instagram') {
             await this.handleInstagramWebhook(payload);
+        }
+        else if (metaPayload.object === 'whatsapp_business_account') {
+            // 이 경로의 서명 검증은 호스트 미들웨어 몫이라 서비스마다 다르다. WhatsApp 은 패키지가 서명을
+            // 직접 검증하는 전용 경로로만 받는다.
+            this.logger.warn('WhatsApp Cloud API 웹훅이 /webhooks/meta 로 왔다 — 처리하지 않는다. 앱 구독 콜백을 /webhooks/whatsapp-cloud 로 바꾼다');
         }
         else {
             this.logger.warn(`Unsupported Meta webhook object type: ${metaPayload.object}`);
@@ -163,10 +227,10 @@ let WebhookService = WebhookService_1 = class WebhookService {
         }
         return null;
     }
-    async processEvent(event, channel, preResolvedConfig) {
+    async processEvent(event, channel, preResolvedConfig, inboundProvider) {
         switch (event.type) {
             case 'message':
-                await this.handleMessageEvent(event, channel, preResolvedConfig);
+                await this.handleMessageEvent(event, channel, preResolvedConfig, inboundProvider);
                 break;
             case 'status_update':
                 await this.handleStatusUpdate(event);
@@ -181,7 +245,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
                 this.logger.warn(`Unknown event type: ${String(event.type)}`);
         }
     }
-    async handleMessageEvent(event, channel, preResolvedConfig) {
+    async handleMessageEvent(event, channel, preResolvedConfig, inboundProvider) {
         if (!event.message)
             return;
         // 메시지 중복 체크를 conversation 생성 전에 수행 (불필요한 conversation 생성 방지)
@@ -194,24 +258,29 @@ let WebhookService = WebhookService_1 = class WebhookService {
         let clinicId = null;
         let tenantContext = {};
         let channelConfigId = null;
-        if (preResolvedConfig) {
-            // 컨트롤러에서 서명 검증 시 이미 resolve된 config 사용 (중복 조회 방지)
-            clinicId = preResolvedConfig.clinicId;
-            tenantContext = preResolvedConfig.tenantContext ?? {};
-            channelConfigId = preResolvedConfig.channelConfigId;
-        }
-        else if (this.webhookChannelResolver) {
+        // 컨트롤러에서 서명 검증 시 이미 resolve된 config 가 있으면 그것을 쓴다 (중복 조회 방지)
+        let resolvedConfig = preResolvedConfig ?? null;
+        if (!resolvedConfig && this.webhookChannelResolver) {
             try {
                 const resolverIdentifier = event.channelAccountId || event.contactIdentifier;
-                const resolved = await this.webhookChannelResolver(channel, resolverIdentifier);
-                if (resolved) {
-                    clinicId = resolved.clinicId;
-                    tenantContext = resolved.tenantContext ?? {};
-                    channelConfigId = resolved.channelConfigId;
-                }
+                resolvedConfig = await this.webhookChannelResolver(channel, resolverIdentifier);
             }
             catch (error) {
                 this.logger.warn(`Failed to resolve channel config: ${error}`);
+            }
+        }
+        if (resolvedConfig) {
+            clinicId = resolvedConfig.clinicId;
+            tenantContext = resolvedConfig.tenantContext ?? {};
+            channelConfigId = resolvedConfig.channelConfigId;
+        }
+        // 병행 기간 중복 막기(AXRND-188): 라우팅이 꺼진 번호는 Twilio 와 Cloud API 앱이 같은
+        // 메시지를 둘 다 받는다. 번호에 설정된 공급사 경로로 온 것만 저장한다.
+        if (channel === 'whatsapp' && inboundProvider) {
+            const configuredProvider = resolvedConfig?.whatsappProvider ?? 'twilio';
+            if (configuredProvider !== inboundProvider) {
+                this.logger.log(`Skip ${inboundProvider} inbound ${event.message.channelMessageId}: channel ${channelConfigId ?? '-'} uses ${configuredProvider}`);
+                return;
             }
         }
         // Find or create conversation
@@ -297,7 +366,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
         if (contactName && isPlaceholderContactName(conversation.contactName)) {
             await this.conversationRepository.update(conversation.id, { contactName });
             conversation.contactName = contactName;
-            this.logger.log(`Filled contactName for conversation ${conversation.id} (${channel}): ${contactName}`);
+            this.logger.log(`Filled contactName for conversation ${conversation.id} (${channel})`);
         }
         // Create message (use resolved contactName for inbound messages)
         const senderName = event.message.direction === 'inbound' && contactName
@@ -340,6 +409,15 @@ let WebhookService = WebhookService_1 = class WebhookService {
                     mediaUrl = null;
                 }
             }
+        }
+        // URL 대신 id 로 온 미디어(Cloud API): 패키지가 내려받고 호스트가 올린다.
+        if (event.message.mediaRef && !mediaUrl) {
+            const stored = await this.storeInboundMedia(event.message, resolvedConfig, {
+                ...resolvedCredentials,
+                ...(resolvedConfig?.whatsappCloud ? { whatsappCloud: resolvedConfig.whatsappCloud } : {}),
+            });
+            mediaUrl = stored.url;
+            transformedMetadata = { ...transformedMetadata, ...stored.metadata };
         }
         // 앞의 findByChannelMessageId 확인과 이 INSERT 사이에 같은 메시지가 저장될 수 있다
         // (Instagram 답장 저장과 그 echo 웹훅이 겹칠 때 — DEV-236). 이미 저장된 메시지이므로 건너뛴다.
@@ -402,7 +480,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
             const needsUsernameResolution = !updatedConversation.contactName || /^\d+$/.test(updatedConversation.contactName);
             if (needsUsernameResolution) {
                 try {
-                    this.logger.log(`Resolving Instagram username for: ${event.contactIdentifier}`);
+                    this.logger.log(`Resolving Instagram username for: ${(0, redact_1.maskIdentifier)(event.contactIdentifier)}`);
                     const profile = await this.instagramAdapter.fetchUserProfile(event.contactIdentifier, resolvedCredentials);
                     if (profile) {
                         const displayName = profile.username
@@ -410,14 +488,14 @@ let WebhookService = WebhookService_1 = class WebhookService {
                             : profile.name || null;
                         if (displayName) {
                             updatedConversation = await this.conversationRepository.update(updatedConversation.id, { contactName: displayName });
-                            this.logger.log(`Resolved Instagram username: ${displayName}`);
+                            this.logger.log(`Resolved Instagram username for conversation ${updatedConversation.id}`);
                             // Fire-and-forget: save profile to contact_channel
                             this.saveInstagramContactProfile(event.contactIdentifier, displayName, profile.profile_picture_url ?? null);
                         }
                     }
                 }
                 catch (error) {
-                    this.logger.warn(`Failed to resolve Instagram username for ${event.contactIdentifier}: ${error}`);
+                    this.logger.warn(`Failed to resolve Instagram username for ${(0, redact_1.maskIdentifier)(event.contactIdentifier)}: ${error}`);
                     // Graceful degradation: proceed with numeric ID
                 }
             }
@@ -435,6 +513,44 @@ let WebhookService = WebhookService_1 = class WebhookService {
             })).catch((err) => {
                 this.logger.warn(`onNewInboundConversation callback failed: ${err}`);
             });
+        }
+    }
+    /**
+     * id 로 온 수신 미디어를 내려받아 호스트 `mediaUploader` 로 올린다(Cloud API).
+     *
+     * 실패해도 던지지 않는다 — 메시지는 미디어 URL 없이 저장하고 `metadata.mediaId` 를 남긴다(Twilio 경로의
+     * 변환 실패와 같은 처리). 던지면 Meta 가 요청 전체를 7일간 다시 보내고, 미디어가 지워진 경우 메시지가
+     * 끝내 저장되지 않는다.
+     */
+    async storeInboundMedia(message, config, credentials) {
+        const ref = message.mediaRef;
+        if (!ref)
+            return { url: null, metadata: {} };
+        const uploader = this.options?.mediaUploader;
+        if (!uploader || !this.whatsappCloudAdapter) {
+            this.logger.warn(`mediaUploader 가 없어 미디어 ${ref.id} 를 저장하지 않는다(metadata.mediaId 만 남김)`);
+            return { url: null, metadata: {} };
+        }
+        const downloaded = await this.whatsappCloudAdapter.downloadMedia(ref, credentials);
+        if (!downloaded) {
+            this.logger.warn(`미디어 ${ref.id} 다운로드 실패 — URL 없이 저장`);
+            return { url: null, metadata: { mediaDownloadFailed: true } };
+        }
+        try {
+            const result = await uploader({
+                data: downloaded.data,
+                mimeType: downloaded.mimeType,
+                ...(ref.fileName ? { fileName: ref.fileName } : {}),
+                contentType: message.contentType,
+                channelMessageId: message.channelMessageId,
+            }, config);
+            return typeof result === 'string'
+                ? { url: result, metadata: {} }
+                : { url: result.url, metadata: result.metadata ?? {} };
+        }
+        catch (error) {
+            this.logger.warn(`미디어 ${ref.id} 업로드 실패 — URL 없이 저장: ${error}`);
+            return { url: null, metadata: { mediaUploadFailed: true } };
         }
     }
     /**
@@ -465,7 +581,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
                 }
             }
             catch (error) {
-                this.logger.warn(`[Background] Failed to save Instagram profile for ${contactIdentifier}: ${error}`);
+                this.logger.warn(`[Background] Failed to save Instagram profile for ${(0, redact_1.maskIdentifier)(contactIdentifier)}: ${error}`);
             }
         })();
     }
@@ -477,7 +593,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
         if (watermark && this.messageRepository.findOutboundBeforeTimestamp) {
             const conversation = await this.conversationRepository.findByChannelConversationId(event.channelConversationId);
             if (!conversation) {
-                this.logger.warn(`Watermark update: conversation not found for ${event.channelConversationId}`);
+                this.logger.warn(`Watermark update: conversation not found for ${(0, redact_1.maskIdentifier)(event.channelConversationId)}`);
                 return;
             }
             const messages = await this.messageRepository.findOutboundBeforeTimestamp(conversation.id, new Date(watermark));
@@ -497,9 +613,14 @@ let WebhookService = WebhookService_1 = class WebhookService {
         const errorMetadata = (errorCode || errorMessage)
             ? { errorCode, errorMessage }
             : undefined;
+        // 이미 하던 조회를 갱신 앞으로 옮겨 역행 판정에 쓴다(조회 수는 그대로다).
+        const message = await this.messageRepository.findByChannelMessageId(messageId);
+        if (message && isStatusRegression(message.status, status)) {
+            this.logger.log(`Skip out-of-order status for ${messageId}: ${message.status} -> ${status}`);
+            return;
+        }
         await this.messageService.updateStatus(messageId, status, errorMetadata);
         this.logger.log(`Message status updated: ${messageId} -> ${status}${errorMetadata ? ` (error: ${errorCode} - ${errorMessage})` : ''}`);
-        const message = await this.messageRepository.findByChannelMessageId(messageId);
         if (message && this.omnichannelGateway) {
             this.omnichannelGateway.emitMessageStatusUpdate(message.conversationId, messageId, status, errorMetadata);
             this.logger.log(`🔔 Broadcast message status update: ${messageId} -> ${status}`);
@@ -518,20 +639,35 @@ let WebhookService = WebhookService_1 = class WebhookService {
         // Find the conversation
         const conversation = await this.conversationRepository.findByChannelConversationId(event.channelConversationId);
         if (!conversation) {
-            this.logger.warn(`Reaction: conversation not found for ${event.channelConversationId}`);
+            this.logger.warn(`Reaction: conversation not found for ${(0, redact_1.maskIdentifier)(event.channelConversationId)}`);
             return;
         }
         // Store reaction in message metadata
         const metadata = message.metadata ?? {};
         const reactions = metadata.reactions ?? [];
+        const reactedBy = event.contactIdentifier;
+        // WhatsApp 은 한 사람이 메시지 하나에 반응을 하나만 단다 — 새 반응은 앞의 것을 바꾼 것이다.
+        const onePerUser = conversation.channel === 'whatsapp';
+        const removeByUser = (match) => {
+            for (let i = reactions.length - 1; i >= 0; i--) {
+                if (reactions[i].reactedBy === reactedBy && match(reactions[i]))
+                    reactions.splice(i, 1);
+            }
+        };
         if (action === 'react') {
-            const alreadyExists = reactions.some(r => r.emoji === emoji && r.reactedBy === event.contactIdentifier);
+            if (onePerUser)
+                removeByUser((r) => r.emoji !== emoji);
+            const alreadyExists = reactions.some(r => r.emoji === emoji && r.reactedBy === reactedBy);
             if (!alreadyExists) {
-                reactions.push({ emoji, reactedBy: event.contactIdentifier });
+                reactions.push({ emoji, reactedBy });
             }
         }
+        else if (!emoji) {
+            // 반응 지우기는 이모지 없이 온다(Cloud API) — 그 사람의 반응을 지운다.
+            removeByUser(() => true);
+        }
         else {
-            const idx = reactions.findIndex(r => r.emoji === emoji && r.reactedBy === event.contactIdentifier);
+            const idx = reactions.findIndex(r => r.emoji === emoji && r.reactedBy === reactedBy);
             if (idx >= 0) {
                 reactions.splice(idx, 1);
             }
@@ -560,7 +696,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
                 contactIdentifier: event.contactIdentifier,
                 status: 'open',
             });
-            this.logger.log(`Created conversation from webhook: ${event.channelConversationId}`);
+            this.logger.log(`Created conversation from webhook: ${(0, redact_1.maskIdentifier)(event.channelConversationId)}`);
         }
     }
 };
@@ -573,10 +709,12 @@ exports.WebhookService = WebhookService = WebhookService_1 = __decorate([
     __param(2, (0, common_1.Inject)(interfaces_1.MESSAGE_REPOSITORY)),
     __param(3, (0, common_1.Optional)()),
     __param(3, (0, common_1.Inject)(interfaces_1.CONTACT_CHANNEL_REPOSITORY)),
+    __param(9, (0, common_1.Optional)()),
     __metadata("design:paramtypes", [Object, Object, Object, Object, whatsapp_adapter_1.WhatsAppAdapter,
         instagram_adapter_1.InstagramAdapter,
         omnichannel_gateway_1.OmnichannelGateway,
         conversation_service_1.ConversationService,
-        message_service_1.MessageService])
+        message_service_1.MessageService,
+        whatsapp_cloud_adapter_1.WhatsAppCloudAdapter])
 ], WebhookService);
 //# sourceMappingURL=webhook.service.js.map

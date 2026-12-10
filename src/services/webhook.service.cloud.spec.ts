@@ -1,0 +1,552 @@
+import { Logger } from '@nestjs/common';
+import { WebhookService, isStatusRegression } from './webhook.service';
+import { WhatsAppAdapter } from '../adapters/whatsapp.adapter';
+import { WhatsAppCloudAdapter } from '../adapters/whatsapp-cloud.adapter';
+import { InstagramAdapter } from '../adapters/instagram.adapter';
+import { OmnichannelGateway } from '../gateways/omnichannel.gateway';
+import { ConversationService } from './conversation.service';
+import { MessageService } from './message.service';
+import type {
+  IConversation,
+  IConversationRepository,
+  IMessage,
+  IMessageRepository,
+  OmnichannelModuleOptions,
+  ResolvedChannelConfig,
+} from '../interfaces';
+
+/**
+ * AXRND-188: WhatsApp Cloud API 수신 · 병행 기간 공급사 경로 거르기 · 수신 미디어 · 상태 역행 · 반응 교체.
+ * 번호는 북미 가상 대역(555-01xx)만 쓴다.
+ */
+const BUSINESS = '12125550100';
+const CUSTOMER = '12025550142';
+const CUSTOMER_ADDR = `whatsapp:+${CUSTOMER}`;
+
+const conversationRepository: jest.Mocked<IConversationRepository> = {
+  findAll: jest.fn(),
+  findOne: jest.fn(),
+  findByChannelConversationId: jest.fn(),
+  create: jest.fn(),
+  update: jest.fn(),
+  assignIfUnassigned: jest.fn(),
+  incrementUnreadCount: jest.fn(),
+  updateLastMessage: jest.fn(),
+};
+
+const messageRepository: jest.Mocked<IMessageRepository> = {
+  findByConversation: jest.fn(),
+  findOne: jest.fn(),
+  findByChannelMessageId: jest.fn(),
+  create: jest.fn(),
+  updateStatus: jest.fn(),
+  updateMetadata: jest.fn(),
+};
+
+const twilioAdapter = { parseWebhookPayload: jest.fn(), channel: 'whatsapp' as const };
+const gateway = {
+  emitNewMessage: jest.fn(),
+  emitConversationUpdate: jest.fn(),
+  emitMessageStatusUpdate: jest.fn(),
+  emitMessageReaction: jest.fn(),
+};
+const messageService = { updateStatus: jest.fn() };
+
+const conversation: IConversation = {
+  id: 501,
+  channel: 'whatsapp',
+  channelConversationId: CUSTOMER_ADDR,
+  contactIdentifier: CUSTOMER_ADDR,
+  contactName: 'Existing Name',
+  status: 'open',
+  tags: [],
+  assignedUserId: null,
+  unreadCount: 0,
+  lastMessageAt: null,
+  lastMessagePreview: null,
+  metadata: null,
+  channelConfigId: 7,
+  clinicId: 3,
+  createdAt: new Date('2026-12-10T00:00:00Z'),
+  updatedAt: new Date('2026-12-10T00:00:00Z'),
+};
+
+function messageOf(overrides: Partial<IMessage> = {}): IMessage {
+  return {
+    id: 9001,
+    conversationId: 501,
+    channelMessageId: 'wamid.OUT1',
+    direction: 'outbound',
+    senderName: 'Staff',
+    senderUserId: 1,
+    contentType: 'text',
+    contentText: 'x',
+    contentMediaUrl: null,
+    status: 'sent',
+    metadata: null,
+    createdAt: new Date('2026-12-10T00:00:00Z'),
+    ...overrides,
+  };
+}
+
+function cloudPayload(value: Record<string, unknown>) {
+  return {
+    object: 'whatsapp_business_account',
+    entry: [
+      {
+        id: 'WABA',
+        changes: [
+          {
+            field: 'messages',
+            value: {
+              messaging_product: 'whatsapp',
+              metadata: { display_phone_number: BUSINESS, phone_number_id: 'PNID' },
+              ...value,
+            },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+const textMessage = (id = 'wamid.IN1', body = 'Halo') => ({
+  from: CUSTOMER,
+  id,
+  timestamp: '1765332000',
+  type: 'text',
+  text: { body },
+});
+
+const cloudChannel = (overrides: Partial<ResolvedChannelConfig> = {}): ResolvedChannelConfig => ({
+  channelConfigId: 7,
+  clinicId: 3,
+  whatsappProvider: 'meta_cloud',
+  whatsappCloud: { phoneNumberId: 'PNID', accessToken: 'channel-token' },
+  ...overrides,
+});
+
+describe('WebhookService — WhatsApp Cloud API (AXRND-188)', () => {
+  let service: WebhookService;
+  let cloudAdapter: WhatsAppCloudAdapter;
+  let resolver: jest.Mock;
+  let mediaUploader: jest.Mock;
+  let logSpy: jest.SpyInstance;
+  let warnSpy: jest.SpyInstance;
+
+  const build = (options: Partial<OmnichannelModuleOptions> = {}) => {
+    const merged = {
+      whatsappCloud: { accessToken: 'module-token' },
+      webhookChannelResolver: resolver,
+      mediaUploader,
+      ...options,
+    } as OmnichannelModuleOptions;
+    cloudAdapter = new WhatsAppCloudAdapter(merged);
+    service = new WebhookService(
+      merged,
+      conversationRepository,
+      messageRepository,
+      undefined,
+      twilioAdapter as unknown as WhatsAppAdapter,
+      {} as unknown as InstagramAdapter,
+      gateway as unknown as OmnichannelGateway,
+      {} as unknown as ConversationService,
+      messageService as unknown as MessageService,
+      cloudAdapter,
+    );
+  };
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    resolver = jest.fn().mockResolvedValue(cloudChannel());
+    mediaUploader = jest.fn();
+    build();
+
+    messageRepository.findByChannelMessageId.mockResolvedValue(null);
+    conversationRepository.findByChannelConversationId.mockResolvedValue(null);
+    conversationRepository.create.mockImplementation(async (data) => ({ ...conversation, ...data, id: 501 }) as IConversation);
+    conversationRepository.update.mockImplementation(async () => conversation);
+    messageRepository.create.mockImplementation(async (data) => messageOf({ ...data, id: 9100 } as Partial<IMessage>));
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  describe('수신 · 공급사 경로 거르기', () => {
+    it('Cloud 번호로 온 메시지를 Twilio 와 같은 식별자로 저장한다', async () => {
+      await service.handleWhatsAppCloudWebhook(
+        cloudPayload({ contacts: [{ profile: { name: 'Budi' }, wa_id: CUSTOMER }], messages: [textMessage()] }),
+      );
+
+      expect(resolver).toHaveBeenCalledWith('whatsapp', `whatsapp:+${BUSINESS}`);
+      expect(conversationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          channel: 'whatsapp',
+          channelConversationId: CUSTOMER_ADDR,
+          contactIdentifier: CUSTOMER_ADDR,
+          contactName: 'Budi',
+          channelConfigId: 7,
+          clinicId: 3,
+        }),
+      );
+      expect(messageRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          channelMessageId: 'wamid.IN1',
+          direction: 'inbound',
+          contentText: 'Halo',
+          metadata: expect.objectContaining({ provider: 'meta_cloud', waId: CUSTOMER }),
+        }),
+      );
+      expect(gateway.emitNewMessage).toHaveBeenCalled();
+    });
+
+    it('번호가 아직 Twilio 면 Cloud 경로로 온 같은 메시지를 버린다(병행 기간 중복 막기)', async () => {
+      resolver.mockResolvedValue(cloudChannel({ whatsappProvider: 'twilio' }));
+
+      await service.handleWhatsAppCloudWebhook(cloudPayload({ messages: [textMessage()] }));
+
+      expect(messageRepository.create).not.toHaveBeenCalled();
+      expect(conversationRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('whatsappProvider 를 안 주면 twilio 로 본다 — 기존 채널은 아무것도 안 바뀐다', async () => {
+      resolver.mockResolvedValue(cloudChannel({ whatsappProvider: undefined }));
+      await service.handleWhatsAppCloudWebhook(cloudPayload({ messages: [textMessage()] }));
+      expect(messageRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('채널을 못 찾으면(resolver null) 저장하지 않는다', async () => {
+      resolver.mockResolvedValue(null);
+      await service.handleWhatsAppCloudWebhook(cloudPayload({ messages: [textMessage()] }));
+      expect(messageRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('번호가 Cloud 로 넘어갔으면 Twilio 경로로 온 수신을 버리고, 아니면 지금처럼 저장한다', async () => {
+      const twilioEvent = {
+        type: 'message' as const,
+        channelConversationId: CUSTOMER_ADDR,
+        contactIdentifier: CUSTOMER_ADDR,
+        channelAccountId: `whatsapp:+${BUSINESS}`,
+        message: {
+          channelMessageId: 'SM1',
+          direction: 'inbound' as const,
+          senderName: 'Budi',
+          contentType: 'text' as const,
+          contentText: 'Halo',
+          timestamp: new Date(),
+        },
+      };
+      twilioAdapter.parseWebhookPayload.mockReturnValue(twilioEvent);
+
+      await service.handleTwilioWebhook({}, cloudChannel());
+      expect(messageRepository.create).not.toHaveBeenCalled();
+
+      await service.handleTwilioWebhook({}, cloudChannel({ whatsappProvider: undefined }));
+      expect(messageRepository.create).toHaveBeenCalledWith(expect.objectContaining({ channelMessageId: 'SM1' }));
+    });
+
+    it('한 요청의 메시지를 순서대로 하나씩 처리한다', async () => {
+      const order: string[] = [];
+      messageRepository.create.mockImplementation(async (data) => {
+        order.push(`start:${data.channelMessageId}`);
+        await new Promise((r) => setImmediate(r));
+        order.push(`end:${data.channelMessageId}`);
+        return messageOf(data as Partial<IMessage>);
+      });
+
+      await service.handleWhatsAppCloudWebhook(
+        cloudPayload({ messages: [textMessage('wamid.A'), textMessage('wamid.B')] }),
+      );
+
+      expect(order).toEqual(['start:wamid.A', 'end:wamid.A', 'start:wamid.B', 'end:wamid.B']);
+    });
+
+    it('이미 저장된 메시지(Meta 재전송)는 건너뛴다', async () => {
+      messageRepository.findByChannelMessageId.mockResolvedValue(messageOf({ channelMessageId: 'wamid.IN1' }));
+      await service.handleWhatsAppCloudWebhook(cloudPayload({ messages: [textMessage()] }));
+      expect(messageRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('저장 오류는 삼키지 않고 올린다 — 컨트롤러가 500 을 주고 Meta 가 다시 보낸다', async () => {
+      messageRepository.create.mockRejectedValue(new Error('connection terminated'));
+      await expect(
+        service.handleWhatsAppCloudWebhook(cloudPayload({ messages: [textMessage()] })),
+      ).rejects.toThrow('connection terminated');
+    });
+
+    it('건너뛴 항목은 개수만 경고로 — 고객 정보 없이', async () => {
+      await service.handleWhatsAppCloudWebhook(
+        cloudPayload({
+          contacts: [{ profile: { name: 'Secret Name' } }],
+          messages: [
+            { id: 'wamid.X', timestamp: '1', type: 'text', text: { body: 'rahasia' } },
+            { id: 'wamid.Y', timestamp: '1', type: 'text', text: { body: 'rahasia' } },
+          ],
+        }),
+      );
+      const warned = JSON.stringify(warnSpy.mock.calls);
+      expect(warned).toContain('×2');
+      expect(warned).not.toMatch(/Secret Name|rahasia/);
+    });
+
+    it('Cloud 어댑터가 등록되지 않았으면 던진다', async () => {
+      service = new WebhookService(
+        {} as OmnichannelModuleOptions,
+        conversationRepository,
+        messageRepository,
+        undefined,
+        twilioAdapter as unknown as WhatsAppAdapter,
+        {} as unknown as InstagramAdapter,
+        gateway as unknown as OmnichannelGateway,
+        {} as unknown as ConversationService,
+        messageService as unknown as MessageService,
+      );
+      await expect(service.handleWhatsAppCloudWebhook(cloudPayload({}))).rejects.toThrow('WhatsAppCloudAdapter');
+    });
+
+    it('/webhooks/meta 로 온 WhatsApp 웹훅은 처리하지 않고 경고만', async () => {
+      await service.handleMetaWebhook(cloudPayload({ messages: [textMessage()] }));
+      expect(messageRepository.create).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('/webhooks/whatsapp-cloud'));
+    });
+
+    it('이름을 채운 로그에 고객 이름을 남기지 않는다', async () => {
+      conversationRepository.findByChannelConversationId.mockResolvedValue({ ...conversation, contactName: null });
+      await service.handleWhatsAppCloudWebhook(
+        cloudPayload({ contacts: [{ profile: { name: 'Budi Santoso' }, wa_id: CUSTOMER }], messages: [textMessage()] }),
+      );
+      expect(conversationRepository.update).toHaveBeenCalledWith(501, { contactName: 'Budi Santoso' });
+      expect(JSON.stringify(logSpy.mock.calls)).not.toContain('Budi Santoso');
+      expect(JSON.stringify(logSpy.mock.calls)).not.toContain(CUSTOMER);
+    });
+  });
+
+  describe('수신 미디어', () => {
+    const imageMessage = {
+      from: CUSTOMER,
+      id: 'wamid.IMG',
+      timestamp: '1765332000',
+      type: 'image',
+      image: { id: 'MEDIA1', mime_type: 'image/jpeg', caption: 'foto' },
+    };
+
+    it('패키지가 내려받고 호스트 훅이 올린 URL 로 저장한다', async () => {
+      const download = jest
+        .spyOn(cloudAdapter, 'downloadMedia')
+        .mockResolvedValue({ data: Buffer.from([1, 2, 3]), mimeType: 'image/jpeg' });
+      mediaUploader.mockResolvedValue({ url: 'https://storage.example/m/1.jpg', metadata: { storageKey: 'm/1.jpg' } });
+
+      await service.handleWhatsAppCloudWebhook(cloudPayload({ messages: [imageMessage] }));
+
+      expect(download).toHaveBeenCalledWith(
+        { id: 'MEDIA1', mimeType: 'image/jpeg' },
+        expect.objectContaining({ whatsappCloud: { phoneNumberId: 'PNID', accessToken: 'channel-token' } }),
+      );
+      expect(mediaUploader).toHaveBeenCalledWith(
+        { data: Buffer.from([1, 2, 3]), mimeType: 'image/jpeg', contentType: 'image', channelMessageId: 'wamid.IMG' },
+        expect.objectContaining({ channelConfigId: 7 }),
+      );
+      expect(messageRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          contentType: 'image',
+          contentText: 'foto',
+          contentMediaUrl: 'https://storage.example/m/1.jpg',
+          metadata: expect.objectContaining({ mediaId: 'MEDIA1', storageKey: 'm/1.jpg' }),
+        }),
+      );
+    });
+
+    it('훅이 문자열을 돌려줘도 된다', async () => {
+      jest.spyOn(cloudAdapter, 'downloadMedia').mockResolvedValue({ data: Buffer.from([1]), mimeType: 'image/jpeg' });
+      mediaUploader.mockResolvedValue('https://storage.example/m/2.jpg');
+      await service.handleWhatsAppCloudWebhook(cloudPayload({ messages: [imageMessage] }));
+      expect(messageRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ contentMediaUrl: 'https://storage.example/m/2.jpg' }),
+      );
+    });
+
+    it('다운로드가 실패해도 메시지는 저장한다(URL 없이 · mediaId 유지)', async () => {
+      jest.spyOn(cloudAdapter, 'downloadMedia').mockResolvedValue(null);
+      await service.handleWhatsAppCloudWebhook(cloudPayload({ messages: [imageMessage] }));
+      expect(mediaUploader).not.toHaveBeenCalled();
+      expect(messageRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          contentMediaUrl: null,
+          metadata: expect.objectContaining({ mediaId: 'MEDIA1', mediaDownloadFailed: true }),
+        }),
+      );
+    });
+
+    it('업로드가 실패해도 메시지는 저장한다', async () => {
+      jest.spyOn(cloudAdapter, 'downloadMedia').mockResolvedValue({ data: Buffer.from([1]), mimeType: 'image/jpeg' });
+      mediaUploader.mockRejectedValue(new Error('S3 down'));
+      await service.handleWhatsAppCloudWebhook(cloudPayload({ messages: [imageMessage] }));
+      expect(messageRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          contentMediaUrl: null,
+          metadata: expect.objectContaining({ mediaUploadFailed: true }),
+        }),
+      );
+    });
+
+    it('훅이 없으면 내려받지도 않고 mediaId 만 남긴다', async () => {
+      build({ mediaUploader: undefined });
+      const download = jest.spyOn(cloudAdapter, 'downloadMedia');
+      await service.handleWhatsAppCloudWebhook(cloudPayload({ messages: [imageMessage] }));
+      expect(download).not.toHaveBeenCalled();
+      expect(messageRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ contentMediaUrl: null, metadata: expect.objectContaining({ mediaId: 'MEDIA1' }) }),
+      );
+    });
+  });
+
+  describe('상태 콜백', () => {
+    const statusPayload = (status: string, extra: Record<string, unknown> = {}) =>
+      cloudPayload({ statuses: [{ id: 'wamid.OUT1', status, recipient_id: CUSTOMER, ...extra }] });
+
+    it('공급사 경로와 무관하게 반영한다(메시지 id 로 찾으므로 중복이 없다)', async () => {
+      resolver.mockResolvedValue(cloudChannel({ whatsappProvider: 'twilio' }));
+      messageRepository.findByChannelMessageId.mockResolvedValue(messageOf({ status: 'sent' }));
+
+      await service.handleWhatsAppCloudWebhook(statusPayload('delivered'));
+
+      expect(messageService.updateStatus).toHaveBeenCalledWith('wamid.OUT1', 'delivered', undefined);
+      expect(gateway.emitMessageStatusUpdate).toHaveBeenCalledWith(501, 'wamid.OUT1', 'delivered', undefined);
+    });
+
+    it('늦게 온 delivered 가 read 를 덮지 않는다', async () => {
+      messageRepository.findByChannelMessageId.mockResolvedValue(messageOf({ status: 'read' }));
+      await service.handleWhatsAppCloudWebhook(statusPayload('delivered'));
+      expect(messageService.updateStatus).not.toHaveBeenCalled();
+      expect(gateway.emitMessageStatusUpdate).not.toHaveBeenCalled();
+    });
+
+    it('실패 코드 · 메시지를 함께 넘긴다', async () => {
+      messageRepository.findByChannelMessageId.mockResolvedValue(messageOf({ status: 'sent' }));
+      await service.handleWhatsAppCloudWebhook(
+        statusPayload('failed', { errors: [{ code: 131049, title: 'not delivered' }] }),
+      );
+      expect(messageService.updateStatus).toHaveBeenCalledWith('wamid.OUT1', 'failed', {
+        errorCode: 131049,
+        errorMessage: 'not delivered',
+      });
+    });
+
+    it('메시지를 못 찾아도 갱신은 시도한다(기존 동작)', async () => {
+      messageRepository.findByChannelMessageId.mockResolvedValue(null);
+      await service.handleWhatsAppCloudWebhook(statusPayload('read'));
+      expect(messageService.updateStatus).toHaveBeenCalledWith('wamid.OUT1', 'read', undefined);
+    });
+  });
+
+  describe('반응', () => {
+    const reactionPayload = (emoji?: string) =>
+      cloudPayload({
+        messages: [
+          {
+            from: CUSTOMER,
+            id: 'wamid.R',
+            timestamp: '1765332000',
+            type: 'reaction',
+            reaction: { message_id: 'wamid.OUT1', ...(emoji !== undefined ? { emoji } : {}) },
+          },
+        ],
+      });
+
+    beforeEach(() => {
+      conversationRepository.findByChannelConversationId.mockResolvedValue(conversation);
+    });
+
+    it('WhatsApp 은 한 사람이 반응을 하나만 — 새 반응이 앞의 것을 바꾼다', async () => {
+      messageRepository.findByChannelMessageId.mockResolvedValue(
+        messageOf({
+          metadata: {
+            reactions: [
+              { emoji: '👍', reactedBy: CUSTOMER_ADDR },
+              { emoji: '👍', reactedBy: 'whatsapp:+12025550199' },
+            ],
+          },
+        }),
+      );
+
+      await service.handleWhatsAppCloudWebhook(reactionPayload('❤️'));
+
+      expect(messageRepository.updateMetadata).toHaveBeenCalledWith(9001, {
+        reactions: [
+          { emoji: '👍', reactedBy: 'whatsapp:+12025550199' },
+          { emoji: '❤️', reactedBy: CUSTOMER_ADDR },
+        ],
+      });
+    });
+
+    it('이모지 없는 반응 지우기는 그 사람의 반응만 지운다', async () => {
+      messageRepository.findByChannelMessageId.mockResolvedValue(
+        messageOf({
+          metadata: {
+            reactions: [
+              { emoji: '❤️', reactedBy: CUSTOMER_ADDR },
+              { emoji: '👍', reactedBy: 'whatsapp:+12025550199' },
+            ],
+          },
+        }),
+      );
+
+      await service.handleWhatsAppCloudWebhook(reactionPayload());
+
+      expect(messageRepository.updateMetadata).toHaveBeenCalledWith(9001, {
+        reactions: [{ emoji: '👍', reactedBy: 'whatsapp:+12025550199' }],
+      });
+    });
+
+    it('Instagram 은 지금처럼 여러 반응을 쌓는다', async () => {
+      conversationRepository.findByChannelConversationId.mockResolvedValue({ ...conversation, channel: 'instagram' });
+      messageRepository.findByChannelMessageId.mockResolvedValue(
+        messageOf({ metadata: { reactions: [{ emoji: '👍', reactedBy: CUSTOMER_ADDR }] } }),
+      );
+
+      await service.handleWhatsAppCloudWebhook(reactionPayload('❤️'));
+
+      expect(messageRepository.updateMetadata).toHaveBeenCalledWith(9001, {
+        reactions: [
+          { emoji: '👍', reactedBy: CUSTOMER_ADDR },
+          { emoji: '❤️', reactedBy: CUSTOMER_ADDR },
+        ],
+      });
+    });
+  });
+});
+
+describe('isStatusRegression', () => {
+  it.each([
+    ['read', 'delivered', true],
+    ['read', 'sent', true],
+    ['delivered', 'sent', true],
+    ['read', 'failed', true],
+    ['failed', 'sent', true],
+    ['failed', 'pending', true],
+  ] as const)('%s → %s 는 역행', (current, next, expected) => {
+    expect(isStatusRegression(current, next)).toBe(expected);
+  });
+
+  it.each([
+    ['sent', 'delivered'],
+    ['delivered', 'read'],
+    ['sent', 'failed'],
+    ['delivered', 'failed'],
+    ['failed', 'delivered'],
+    ['failed', 'read'],
+    ['read', 'read'],
+    ['failed', 'failed'],
+    ['pending', 'sent'],
+  ] as const)('%s → %s 는 받는다', (current, next) => {
+    expect(isStatusRegression(current, next)).toBe(false);
+  });
+
+  it('현재 상태가 없거나 모르는 값이면 막지 않는다', () => {
+    expect(isStatusRegression(null, 'sent')).toBe(false);
+    expect(isStatusRegression(undefined, 'delivered')).toBe(false);
+    expect(isStatusRegression('undelivered', 'sent')).toBe(false);
+  });
+});

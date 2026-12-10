@@ -1,0 +1,11 @@
+/**
+ * 로그용 식별자 가리기 — 고객 전화번호 · Instagram 사용자 id 를 로그에 그대로 남기지 않는다.
+ *
+ * 채널 접두어(`whatsapp:` 등)와 끝 4자리만 남긴다. 같은 고객의 로그 줄을 서로 잇는 데는 끝자리로 충분하고,
+ * 전체 값이 필요하면 메시지 · 대화 id 로 DB 에서 찾는다.
+ *
+ * - `whatsapp:+12025550142` → `whatsapp:+*******0142`
+ * - `17841400000000000` → `*************0000`
+ */
+export declare function maskIdentifier(value: string | null | undefined): string;
+//# sourceMappingURL=redact.d.ts.map

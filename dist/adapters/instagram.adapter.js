@@ -16,6 +16,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.InstagramAdapter = void 0;
 const common_1 = require("@nestjs/common");
 const interfaces_1 = require("../interfaces");
+const redact_1 = require("../utils/redact");
 let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
     options;
     logger = new common_1.Logger(InstagramAdapter_1.name);
@@ -94,7 +95,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
                     error: result.error?.message ?? 'Unknown Instagram API error',
                 };
             }
-            this.logger.log(`Message sent to Instagram user ${to} via ${endpointId}: ${result.message_id}`);
+            this.logger.log(`Message sent to Instagram user ${(0, redact_1.maskIdentifier)(to)} via ${endpointId}: ${result.message_id}`);
             return {
                 success: true,
                 channelMessageId: result.message_id,
@@ -160,7 +161,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
                     error: result.error?.message ?? 'Unknown Instagram API error',
                 };
             }
-            this.logger.log(`Template message sent to ${to}: ${result.message_id}`);
+            this.logger.log(`Template message sent to ${(0, redact_1.maskIdentifier)(to)}: ${result.message_id}`);
             return {
                 success: true,
                 channelMessageId: result.message_id,
@@ -280,7 +281,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
             if (convProfile)
                 return convProfile;
         }
-        this.logger.warn(`Could not fetch profile for ${userId} via any method`);
+        this.logger.warn(`Could not fetch profile for ${(0, redact_1.maskIdentifier)(userId)} via any method`);
         return null;
     }
     /**
@@ -307,7 +308,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
             };
         }
         catch (error) {
-            this.logger.error(`Direct profile lookup error for ${userId}`, error);
+            this.logger.error(`Direct profile lookup error for ${(0, redact_1.maskIdentifier)(userId)}`, error);
             return null;
         }
     }
@@ -622,7 +623,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
                 const maxPages = 4;
                 while (nextUrl && pageCount < maxPages) {
                     pageCount++;
-                    this.logger.log(`Fetching messages page ${pageCount} for user ${userId}`);
+                    this.logger.log(`Fetching messages page ${pageCount} for user ${(0, redact_1.maskIdentifier)(userId)}`);
                     const pageResponse = await fetch(nextUrl, {
                         headers: { Authorization: `Bearer ${resolved.accessToken}` },
                     });
@@ -659,7 +660,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
                 }
             }
             const status = truncated ? '(truncated due to API error)' : '';
-            this.logger.log(`Fetched ${messages.length} messages from Instagram for user ${userId} ${status}`);
+            this.logger.log(`Fetched ${messages.length} messages from Instagram for user ${(0, redact_1.maskIdentifier)(userId)} ${status}`);
             return messages;
         }
         catch (error) {

@@ -16,5 +16,6 @@ var __exportStar = (this && this.__exportStar) || function(m, exports) {
 Object.defineProperty(exports, "__esModule", { value: true });
 __exportStar(require("./channel.adapter.interface"), exports);
 __exportStar(require("./whatsapp.adapter"), exports);
+__exportStar(require("./whatsapp-cloud.adapter"), exports);
 __exportStar(require("./instagram.adapter"), exports);
 //# sourceMappingURL=index.js.map

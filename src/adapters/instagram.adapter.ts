@@ -20,6 +20,7 @@ import {
   OMNICHANNEL_MODULE_OPTIONS,
   type OmnichannelModuleOptions,
 } from '../interfaces';
+import { maskIdentifier } from '../utils/redact';
 
 interface InstagramApiResponse {
   recipient_id?: string;
@@ -152,7 +153,7 @@ export class InstagramAdapter implements ChannelAdapter {
         };
       }
 
-      this.logger.log(`Message sent to Instagram user ${to} via ${endpointId}: ${result.message_id}`);
+      this.logger.log(`Message sent to Instagram user ${maskIdentifier(to)} via ${endpointId}: ${result.message_id}`);
 
       return {
         success: true,
@@ -229,7 +230,7 @@ export class InstagramAdapter implements ChannelAdapter {
         };
       }
 
-      this.logger.log(`Template message sent to ${to}: ${result.message_id}`);
+      this.logger.log(`Template message sent to ${maskIdentifier(to)}: ${result.message_id}`);
 
       return {
         success: true,
@@ -380,7 +381,7 @@ export class InstagramAdapter implements ChannelAdapter {
       if (convProfile) return convProfile;
     }
 
-    this.logger.warn(`Could not fetch profile for ${userId} via any method`);
+    this.logger.warn(`Could not fetch profile for ${maskIdentifier(userId)} via any method`);
     return null;
   }
 
@@ -429,7 +430,7 @@ export class InstagramAdapter implements ChannelAdapter {
         profile_picture_url: data.profile_pic,
       };
     } catch (error) {
-      this.logger.error(`Direct profile lookup error for ${userId}`, error);
+      this.logger.error(`Direct profile lookup error for ${maskIdentifier(userId)}`, error);
       return null;
     }
   }
@@ -831,7 +832,7 @@ export class InstagramAdapter implements ChannelAdapter {
 
         while (nextUrl && pageCount < maxPages) {
           pageCount++;
-          this.logger.log(`Fetching messages page ${pageCount} for user ${userId}`);
+          this.logger.log(`Fetching messages page ${pageCount} for user ${maskIdentifier(userId)}`);
 
           const pageResponse = await fetch(nextUrl, {
             headers: { Authorization: `Bearer ${resolved.accessToken}` },
@@ -890,7 +891,7 @@ export class InstagramAdapter implements ChannelAdapter {
       }
 
       const status = truncated ? '(truncated due to API error)' : '';
-      this.logger.log(`Fetched ${messages.length} messages from Instagram for user ${userId} ${status}`);
+      this.logger.log(`Fetched ${messages.length} messages from Instagram for user ${maskIdentifier(userId)} ${status}`);
       return messages;
     } catch (error) {
       this.logger.error('Failed to fetch Instagram conversation messages', error);

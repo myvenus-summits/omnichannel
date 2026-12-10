@@ -80,6 +80,12 @@ export interface IMessageRepository {
     }): Promise<void>;
     findOutboundBeforeTimestamp?(conversationId: number, timestamp: Date): Promise<IMessage[]>;
     updateMetadata?(messageId: number, metadata: Record<string, unknown>): Promise<void>;
+    /**
+     * 메시지의 공급사 id 를 바꾼다 — 재발송이 새 id 를 받았을 때 쓴다. 구현하지 않으면 재발송한 메시지의
+     * 이후 상태 콜백이 기록되지 않는다(경고 로그만 남는다).
+     * @since 1.11.0
+     */
+    updateChannelMessageId?(messageId: number, channelMessageId: string): Promise<void>;
     deleteByConversation?(conversationId: number): Promise<number>;
 }
 /**

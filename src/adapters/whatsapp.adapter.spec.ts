@@ -36,6 +36,7 @@ jest.mock('twilio', () => {
   };
 });
 
+import { Logger } from '@nestjs/common';
 import { WhatsAppAdapter } from './whatsapp.adapter';
 import type { OmnichannelModuleOptions } from '../interfaces';
 
@@ -243,6 +244,22 @@ describe('WhatsAppAdapter', () => {
 
       expect(result.success).toBe(false);
       expect(result.error).toBe('Template not found');
+    });
+
+    it('실패 결과에 Twilio 코드를 싣고, 로그에는 변수 값 대신 키만 남긴다', async () => {
+      const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      mockCreate.mockRejectedValueOnce(Object.assign(new Error('Too many requests'), { code: 63018 }));
+
+      const result = await adapter.sendTemplateMessage('+821012345678', 'HXTEMPLATE123', {
+        name: 'Budi Santoso',
+        date: '2026-12-24',
+      });
+
+      expect(result).toMatchObject({ success: false, errorCode: 63018 });
+      const logged = JSON.stringify(errorSpy.mock.calls.map((c) => c[0]));
+      expect(logged).toContain('variableKeys=name,date');
+      expect(logged).not.toContain('Budi Santoso');
+      errorSpy.mockRestore();
     });
   });
 
@@ -682,6 +699,17 @@ describe('WhatsAppAdapter', () => {
     it('should return null for invalid payload', () => {
       const result = adapter.parseWebhookPayload(null);
       expect(result).toBeNull();
+    });
+
+    it('알 수 없는 형식은 키 이름만 로그로 남긴다 — 번호 · 본문은 남기지 않는다', () => {
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+
+      adapter.parseWebhookPayload({ Foo: 'whatsapp:+12025550142', Body: 'rahasia' });
+
+      const logged = JSON.stringify(warnSpy.mock.calls);
+      expect(logged).toContain('Foo,Body');
+      expect(logged).not.toMatch(/12025550142|rahasia/);
+      warnSpy.mockRestore();
     });
   });
 

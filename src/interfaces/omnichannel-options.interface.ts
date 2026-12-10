@@ -16,6 +16,8 @@ import type {
   ITemplateHistoryRepository,
 } from './message-template.interface';
 import type { IStorageAdapter } from './storage.interface';
+import type { MessageContentType, WhatsAppProvider } from '../types';
+import type { WhatsAppCloudTemplate } from '../providers/whatsapp-cloud/send';
 import type { IArchivedConversationRepository } from '../services/archive.service';
 import type {
   IMasterTemplateRepository,
@@ -52,6 +54,33 @@ export interface MetaConfig {
    * This is the Instagram account connected to your Facebook Page
    */
   instagramBusinessAccountId?: string;
+}
+
+/**
+ * WhatsApp Cloud API 설정 (AXRND-188)
+ *
+ * 앱 단위 값(`appSecret` · `webhookVerifyToken`)은 모듈 옵션 `whatsappCloud` 에, 번호 단위 값
+ * (`phoneNumberId` · `messagingAccountId`)은 채널 설정(`channelCredentialsResolver` ·
+ * `webhookChannelResolver` 결과)에 둔다. 토큰(`accessToken`)은 둘 다 된다 — 채널 값이 우선한다.
+ */
+export interface WhatsAppCloudConfig {
+  /** 시스템 사용자 토큰(`whatsapp_business_messaging`). */
+  accessToken?: string;
+  /** 발송 번호의 Cloud API id. 번호 단위. */
+  phoneNumberId?: string;
+  /**
+   * 우리 메시징 계정 id. 한 토큰이 같은 번호의 메시징 계정 여럿(Twilio 것 포함)에 닿을 때 발송에 싣는다.
+   * 미검증 — 넣지 않으면 보내지 않는다.
+   */
+  messagingAccountId?: string;
+  /** WhatsApp 계정(WAAC) id. 2028 상반기 번호 id → WAAC id 전환 대비로만 받아 둔다. */
+  waacId?: string;
+  /** 웹훅 서명(`X-Hub-Signature-256`) 검증용 앱 시크릿. 앱 단위. */
+  appSecret?: string;
+  /** 웹훅 등록 GET 챌린지의 검증 토큰. 앱 단위. */
+  webhookVerifyToken?: string;
+  /** @default 'v21.0' */
+  graphApiVersion?: string;
 }
 
 /**
@@ -115,7 +144,14 @@ export interface RepositoryConfig {
  */
 export type ChannelCredentialsResolver = (
   channelConfigId: number,
-) => Promise<{ twilio?: TwilioConfig; meta?: MetaConfig }>;
+) => Promise<{
+  twilio?: TwilioConfig;
+  meta?: MetaConfig;
+  /** @since 1.11.0 */
+  whatsappCloud?: WhatsAppCloudConfig;
+  /** 이 채널(번호)의 WhatsApp 공급사. 없으면 `twilio`. @since 1.11.0 */
+  whatsappProvider?: WhatsAppProvider;
+}>;
 
 /**
  * Channel Config Resolver (webhook 수신 시 사용)
@@ -128,6 +164,17 @@ export interface ResolvedChannelConfig {
   tenantContext?: Record<string, unknown>;
   twilio?: TwilioConfig;
   meta?: MetaConfig;
+  /** @since 1.11.0 */
+  whatsappCloud?: WhatsAppCloudConfig;
+  /**
+   * 이 채널(번호)의 WhatsApp 공급사. 없으면 `twilio`.
+   *
+   * 라우팅이 꺼진 번호는 Twilio 와 Cloud API 앱이 같은 메시지를 **둘 다** 받는다(실번호에서 확인).
+   * 그래서 수신은 이 값과 같은 경로로 온 것만 저장한다 — 다른 경로로 온 같은 메시지는 버린다.
+   * 상태 콜백은 경로를 가리지 않는다(메시지 id 로 찾으므로 중복이 생기지 않는다).
+   * @since 1.11.0
+   */
+  whatsappProvider?: WhatsAppProvider;
 }
 
 export type WebhookChannelResolver = (
@@ -167,6 +214,27 @@ export interface OmnichannelModuleOptions {
    * 싱글테넌트 또는 기본 credentials로 사용
    */
   meta?: MetaConfig;
+
+  /**
+   * WhatsApp Cloud API 앱 설정 — 앱 시크릿 · 웹훅 검증 토큰 · 기본 토큰.
+   * 없으면 `/webhooks/whatsapp-cloud` 는 모든 요청을 거부한다(서명을 검증할 수 없다).
+   * @since 1.11.0
+   */
+  whatsappCloud?: WhatsAppCloudConfig;
+
+  /**
+   * Cloud API 번호로 템플릿을 보낼 때, 호스트가 넘긴 템플릿 값(지금은 Twilio ContentSid)을 Cloud API
+   * 템플릿(이름 + 언어 + 구성 요소)으로 바꾼다. 대응표는 서비스별 템플릿 복사(A4
+   * `migrate_message_templates`) 결과로 호스트가 채운다. `null` 이면 그 템플릿은 보내지 않는다.
+   *
+   * `cloud:<언어>:<이름>` 형식(`encodeCloudTemplateId`)으로 넘긴 값은 이 훅을 거치지 않는다.
+   * @since 1.11.0
+   */
+  whatsappCloudTemplateResolver?: (
+    templateId: string,
+    variables: Readonly<Record<string, string>>,
+    context: { channelConfigId: number | null; clinicId: number | null },
+  ) => Promise<WhatsAppCloudTemplate | null> | WhatsAppCloudTemplate | null;
 
   /**
    * 채널 설정 ID로 동적 credentials 조회
@@ -247,6 +315,25 @@ export interface OmnichannelModuleOptions {
     url: string,
     contentType: string,
     config: ResolvedChannelConfig,
+  ) => Promise<string | { url: string; metadata?: Record<string, unknown> }>;
+
+  /**
+   * URL 대신 id 로 온 수신 미디어(WhatsApp Cloud API)를 호스트 저장소에 올리는 훅.
+   *
+   * 패키지가 Meta 인증 · 다운로드를 하고(다운로드 URL 은 5분 뒤 만료) 바이트를 넘긴다. 호스트는 올리고
+   * 그 URL 을 돌려주면 된다. 없거나 실패하면 메시지는 미디어 URL 없이 저장되고 `metadata.mediaId` 만
+   * 남는다. Twilio 경로는 지금처럼 `mediaUrlTransformer` 를 쓴다.
+   * @since 1.11.0
+   */
+  mediaUploader?: (
+    media: {
+      data: Buffer;
+      mimeType: string;
+      fileName?: string;
+      contentType: MessageContentType;
+      channelMessageId: string;
+    },
+    config: ResolvedChannelConfig | null,
   ) => Promise<string | { url: string; metadata?: Record<string, unknown> }>;
 }
 

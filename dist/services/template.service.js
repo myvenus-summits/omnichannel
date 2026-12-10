@@ -15,6 +15,7 @@ var TemplateService_1;
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.TemplateService = void 0;
 const common_1 = require("@nestjs/common");
+const redact_1 = require("../utils/redact");
 const interfaces_1 = require("../interfaces");
 let TemplateService = TemplateService_1 = class TemplateService {
     templateRepository;
@@ -129,7 +130,7 @@ let TemplateService = TemplateService_1 = class TemplateService {
         if (!result.success) {
             throw new Error(`Failed to send template: ${result.error}`);
         }
-        this.logger.log(`Template #${templateId} sent to ${data.recipientIdentifier}`);
+        this.logger.log(`Template #${templateId} sent to ${(0, redact_1.maskIdentifier)(data.recipientIdentifier)}`);
         return history;
     }
     /**

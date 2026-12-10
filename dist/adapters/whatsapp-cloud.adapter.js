@@ -1,0 +1,153 @@
+"use strict";
+var __decorate = (this && this.__decorate) || function (decorators, target, key, desc) {
+    var c = arguments.length, r = c < 3 ? target : desc === null ? desc = Object.getOwnPropertyDescriptor(target, key) : desc, d;
+    if (typeof Reflect === "object" && typeof Reflect.decorate === "function") r = Reflect.decorate(decorators, target, key, desc);
+    else for (var i = decorators.length - 1; i >= 0; i--) if (d = decorators[i]) r = (c < 3 ? d(r) : c > 3 ? d(target, key, r) : d(target, key)) || r;
+    return c > 3 && r && Object.defineProperty(target, key, r), r;
+};
+var __metadata = (this && this.__metadata) || function (k, v) {
+    if (typeof Reflect === "object" && typeof Reflect.metadata === "function") return Reflect.metadata(k, v);
+};
+var __param = (this && this.__param) || function (paramIndex, decorator) {
+    return function (target, key) { decorator(target, key, paramIndex); }
+};
+var WhatsAppCloudAdapter_1;
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.WhatsAppCloudAdapter = void 0;
+const common_1 = require("@nestjs/common");
+const interfaces_1 = require("../interfaces");
+const whatsapp_cloud_1 = require("../providers/whatsapp-cloud");
+/**
+ * WhatsApp Cloud API(Meta 직결) 어댑터 — AXRND-188.
+ *
+ * Twilio 어댑터(`WhatsAppAdapter`)와 같은 `whatsapp` 채널을 맡는다. 어느 쪽을 쓸지는 채널 설정의
+ * `whatsappProvider` 로 `MessageService` 가 고른다. Graph 호출 · 웹훅 파싱 · 서명은 Nest 에 기대지 않는
+ * `src/providers/whatsapp-cloud/` 에 있고, 이 클래스는 설정을 합쳐 그것을 부르는 얇은 층이다.
+ */
+let WhatsAppCloudAdapter = WhatsAppCloudAdapter_1 = class WhatsAppCloudAdapter {
+    logger = new common_1.Logger(WhatsAppCloudAdapter_1.name);
+    defaults;
+    channel = 'whatsapp';
+    provider = 'meta_cloud';
+    constructor(options) {
+        this.defaults = options?.whatsappCloud ?? {};
+    }
+    async sendMessage(to, content, credentials) {
+        const recipient = (0, whatsapp_cloud_1.toCloudRecipient)(to);
+        if (!recipient)
+            return { success: false, error: '수신자 번호가 비어 있다' };
+        const extra = this.envelopeOf(content.replyToExternalId, credentials);
+        let payload;
+        if (content.type === 'text') {
+            if (!content.text)
+                return { success: false, error: 'Message must have text body or media URL' };
+            payload = (0, whatsapp_cloud_1.buildTextPayload)(recipient, content.text, extra);
+        }
+        else if (content.mediaUrl) {
+            payload = (0, whatsapp_cloud_1.buildMediaPayload)(recipient, content.type === 'image' ? 'image' : 'document', content.mediaUrl, content.text, extra);
+        }
+        else {
+            return { success: false, error: 'Message must have text body or media URL' };
+        }
+        return this.post(payload, credentials, 'message');
+    }
+    /**
+     * `ChannelAdapter` 규약용. `templateId` 는 `cloud:<언어>:<이름>`(`encodeCloudTemplateId`) 이어야 한다 —
+     * Twilio ContentSid 를 그대로 넘기면 거부한다. ContentSid 를 바꾸는 일은 `MessageService` 가
+     * `whatsappCloudTemplateResolver` 로 한다.
+     */
+    async sendTemplateMessage(to, templateId, variables, credentials) {
+        const ref = (0, whatsapp_cloud_1.parseCloudTemplateId)(templateId);
+        if (!ref) {
+            return {
+                success: false,
+                error: 'Cloud API 템플릿 참조가 아니다(cloud:<언어>:<이름>) — whatsappCloudTemplateResolver 로 바꿔서 넘긴다',
+            };
+        }
+        return this.sendTemplate(to, ref, variables, credentials);
+    }
+    async sendTemplate(to, template, variables, credentials) {
+        const recipient = (0, whatsapp_cloud_1.toCloudRecipient)(to);
+        if (!recipient)
+            return { success: false, error: '수신자 번호가 비어 있다' };
+        if (!template.name || !template.language) {
+            return { success: false, error: '템플릿 이름 · 언어가 비어 있다' };
+        }
+        const payload = (0, whatsapp_cloud_1.buildTemplatePayload)(recipient, template, variables, this.envelopeOf(undefined, credentials));
+        // 변수 값(고객 이름 · 예약 시각)은 로그에 남기지 않는다 — 템플릿 이름 · 키만.
+        return this.post(payload, credentials, `template ${template.name}/${template.language}`);
+    }
+    /**
+     * `ChannelAdapter` 규약용 — 첫 이벤트만 돌려준다. 한 요청에 메시지 · 상태가 여럿 실려 오므로 수신
+     * 처리는 `parseWebhookEvents` 를 쓴다.
+     */
+    parseWebhookPayload(payload) {
+        return (0, whatsapp_cloud_1.parseWhatsAppCloudWebhook)(payload).events[0]?.event ?? null;
+    }
+    parseWebhookEvents(payload) {
+        return (0, whatsapp_cloud_1.parseWhatsAppCloudWebhook)(payload);
+    }
+    /** Cloud API 에는 메시지 목록 조회 API 가 없다. 수신 기록은 웹훅이 유일한 원천이다. */
+    async fetchMessages() {
+        this.logger.debug('Cloud API 는 메시지 목록 조회를 지원하지 않는다 — 동기화 건너뜀');
+        return [];
+    }
+    async downloadMedia(media, credentials) {
+        const config = this.configOf(credentials);
+        if (!config.accessToken) {
+            this.logger.warn(`미디어 ${media.id} 를 받을 토큰이 없다`);
+            return null;
+        }
+        return (0, whatsapp_cloud_1.downloadWhatsAppMedia)(media.id, config.accessToken, {
+            graphApiVersion: config.graphApiVersion,
+        });
+    }
+    /** 채널 값이 모듈 기본값보다 우선한다. 빈 값은 덮지 않는다. */
+    configOf(credentials) {
+        const merged = { ...this.defaults };
+        for (const [key, value] of Object.entries(credentials?.whatsappCloud ?? {})) {
+            if (value !== undefined && value !== null && value !== '') {
+                merged[key] = value;
+            }
+        }
+        return merged;
+    }
+    envelopeOf(replyToExternalId, credentials) {
+        const { messagingAccountId } = this.configOf(credentials);
+        return {
+            ...(replyToExternalId ? { replyToExternalId } : {}),
+            ...(messagingAccountId ? { messagingAccountId } : {}),
+        };
+    }
+    async post(payload, credentials, label) {
+        const config = this.configOf(credentials);
+        if (!config.accessToken || !config.phoneNumberId) {
+            return { success: false, error: 'WhatsApp Cloud API accessToken 또는 phoneNumberId 가 설정되지 않았다' };
+        }
+        const response = await (0, whatsapp_cloud_1.callGraph)(`${(0, whatsapp_cloud_1.graphRoot)(config.graphApiVersion)}/${encodeURIComponent(config.phoneNumberId)}/messages`, { method: 'POST', accessToken: config.accessToken, body: payload });
+        if (!response.ok) {
+            const error = (0, whatsapp_cloud_1.formatGraphError)(response.error);
+            this.logger.error(`Cloud API ${label} 발송 실패: ${error}`);
+            return {
+                success: false,
+                error,
+                ...(response.error?.code !== undefined ? { errorCode: response.error.code } : {}),
+            };
+        }
+        const id = response.body?.messages?.[0]?.id;
+        if (typeof id !== 'string' || id === '') {
+            this.logger.error(`Cloud API ${label} 응답에 메시지 id 가 없다`);
+            return { success: false, error: 'Cloud API 응답에 메시지 id 가 없다' };
+        }
+        this.logger.log(`Cloud API ${label} 발송: ${id}`);
+        return { success: true, channelMessageId: id };
+    }
+};
+exports.WhatsAppCloudAdapter = WhatsAppCloudAdapter;
+exports.WhatsAppCloudAdapter = WhatsAppCloudAdapter = WhatsAppCloudAdapter_1 = __decorate([
+    (0, common_1.Injectable)(),
+    __param(0, (0, common_1.Optional)()),
+    __param(0, (0, common_1.Inject)(interfaces_1.OMNICHANNEL_MODULE_OPTIONS)),
+    __metadata("design:paramtypes", [Object])
+], WhatsAppCloudAdapter);
+//# sourceMappingURL=whatsapp-cloud.adapter.js.map

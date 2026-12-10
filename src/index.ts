@@ -29,6 +29,9 @@ export * from './twilio';
 // Adapters
 export * from './adapters';
 
+// Providers — Nest 에 기대지 않는 공급사 모듈(WhatsApp Cloud API · 오류 분류)
+export * from './providers';
+
 // Gateways
 export * from './gateways';
 

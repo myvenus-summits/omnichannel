@@ -17,6 +17,7 @@ exports.WhatsAppAdapter = void 0;
 const common_1 = require("@nestjs/common");
 const twilio_1 = require("twilio");
 const interfaces_1 = require("../interfaces");
+const redact_1 = require("../utils/redact");
 const { AccessToken } = twilio_1.jwt;
 const { ChatGrant } = AccessToken;
 let WhatsAppAdapter = class WhatsAppAdapter {
@@ -168,6 +169,7 @@ let WhatsAppAdapter = class WhatsAppAdapter {
             return {
                 success: false,
                 error: errorMessage,
+                ...(typeof errorCode === 'number' ? { errorCode } : {}),
             };
         }
     }
@@ -227,10 +229,12 @@ let WhatsAppAdapter = class WhatsAppAdapter {
         catch (error) {
             const twilioCode = error?.code;
             const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-            this.logger.error(`Failed to send WhatsApp template message [contentSid=${templateId}, variables=${JSON.stringify(variables)}, twilioCode=${twilioCode}]`, error);
+            // 변수 값(고객 이름 · 예약 시각 등)은 로그에 남기지 않는다 — 키만 남긴다.
+            this.logger.error(`Failed to send WhatsApp template message [contentSid=${templateId}, variableKeys=${Object.keys(variables).join(',')}, twilioCode=${twilioCode}]`, error);
             return {
                 success: false,
                 error: twilioCode ? `[${twilioCode}] ${errorMessage}` : errorMessage,
+                ...(typeof twilioCode === 'number' ? { errorCode: twilioCode } : {}),
             };
         }
     }
@@ -246,7 +250,8 @@ let WhatsAppAdapter = class WhatsAppAdapter {
                 // Messaging API format (Sandbox)
                 return this.parseMessagingApiPayload(twilioPayload);
             }
-            this.logger.warn('Unknown Twilio webhook format', { payload });
+            // 본문에는 고객 번호 · 메시지가 있다 — 키 이름만 남긴다.
+            this.logger.warn(`Unknown Twilio webhook format (keys: ${Object.keys(payload ?? {}).join(',')})`);
             return null;
         }
         catch (error) {
@@ -397,7 +402,7 @@ let WhatsAppAdapter = class WhatsAppAdapter {
         }
         // Extract contact name from ProfileName (WhatsApp) or use identifier
         const senderName = twilioPayload.ProfileName ?? from;
-        this.logger.log(`Parsed Messaging API webhook: ${messageSid} from ${from} (${senderName})`);
+        this.logger.log(`Parsed Messaging API webhook: ${messageSid} from ${(0, redact_1.maskIdentifier)(from)}`);
         // Extract reply context from Twilio webhook (OriginalRepliedMessageSid)
         const replyToExternalId = twilioPayload.OriginalRepliedMessageSid ?? undefined;
         // Click-to-WhatsApp (CTWA) ad referral — present only when this conversation
@@ -573,7 +578,7 @@ let WhatsAppAdapter = class WhatsAppAdapter {
                     },
                 });
             }
-            this.logger.log(`Fetched ${normalized.length} messages via Messaging API for ${customerNumber}`);
+            this.logger.log(`Fetched ${normalized.length} messages via Messaging API for ${(0, redact_1.maskIdentifier)(customerNumber)}`);
             return normalized;
         }
         catch (error) {

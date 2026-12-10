@@ -2,6 +2,43 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.11.0] - 2026-12-10
+
+### Added
+
+- WhatsApp Cloud API(Meta 직결) 수신 · 발송 — `WhatsAppCloudAdapter`, `GET · POST /webhooks/whatsapp-cloud`. Twilio 와 같은 `whatsapp` 채널을 맡고, 채널마다 `whatsappProvider: 'twilio' | 'meta_cloud'` 로 고른다(없으면 `twilio`). (AXRND-188)
+  - 수신: 텍스트 · 미디어 · 위치 · 연락처 · 템플릿 버튼 · 인터랙티브 응답 · 반응 · Click-to-WhatsApp referral. 대화 · 연락처 · 비즈니스 번호를 Twilio 와 같은 `whatsapp:+<숫자>` 로 만들어, 번호를 전환해도 기존 대화가 이어진다. metadata 키(`buttonPayload` · `buttonText` · `referral` · `contactName` · `contactPhone`)도 Twilio 경로와 같다.
+  - 발송: 텍스트(링크면 미리보기 켬) · 이미지 · 파일(`link`) · 템플릿. 템플릿 변수는 **번호 순서**로 넣는다(문자열 정렬이면 `10` 이 `2` 앞에 선다).
+  - 서명(`X-Hub-Signature-256`)을 패키지 안에서 검증한다(fail-closed). 앱 시크릿 · rawBody 가 없으면 500, 서명이 없거나 틀리면 401, 처리 실패는 500(Meta 가 다시 보낸다).
+  - 병행 기간 중복 막기: 라우팅이 꺼진 번호는 Twilio 와 Cloud API 가 같은 수신을 둘 다 받는다. 그 번호의 `whatsappProvider` 경로로 온 수신만 저장한다. Twilio 경로도 같은 규칙을 탄다.
+- 모듈 옵션 `whatsappCloud`(앱 시크릿 · 검증 토큰 · 기본 토큰), `mediaUploader`(id 로 온 수신 미디어를 패키지가 내려받아 넘기면 호스트가 올린다), `whatsappCloudTemplateResolver`(ContentSid → Cloud 템플릿).
+- `ResolvedChannelConfig` · `channelCredentialsResolver` 결과 · `AdapterCredentialsOverride` 에 `whatsappProvider` · `whatsappCloud`.
+- `classifyWhatsAppError(code)` · `shouldPauseBulkSend(category)` — Twilio · Cloud API 오류 코드를 같은 분류로. `SendMessageResult.errorCode`(Twilio 템플릿 · Messaging API 실패, Cloud API 실패에 실린다).
+- `IMessageRepository.updateChannelMessageId?(messageId, channelMessageId)` (선택).
+- Nest 에 기대지 않는 `src/providers/whatsapp-cloud/`(Graph 호출 · 웹훅 파서 · 서명 · 발송 몸통 · 미디어) — 나중에 떼어 낼 수 있게 경계를 뒀다.
+
+### Changed
+
+- `POST /webhooks/meta`(Instagram): 저장을 마친 뒤 200 을 주고, 실패는 500 으로 돌려 Meta 가 다시 보내게 한다. 예전에는 먼저 200 을 줘서 저장이 실패한 메시지가 그대로 사라졌다. 이미 저장된 메시지는 메시지 id 로 건너뛰므로 재전송은 안전하다. (DEV-236 의 실패 처리는 그대로 — rejection 이 새지 않는다.)
+- 상태 콜백이 앞선 상태를 덮지 않는다: 늦게 온 `delivered` 가 `read` 를, `failed` 가 `read` 를, `sent` 가 `failed` 를 덮지 않는다. 같은 상태 반복과 `failed` 뒤의 `delivered` · `read` 는 받는다. 조회를 갱신 앞으로 옮겼을 뿐 쿼리 수는 그대로다.
+- 반응: WhatsApp 대화는 한 사람의 새 반응이 앞의 반응을 바꾼다(WhatsApp 은 한 사람에 하나). 이모지 없는 반응 지우기(Cloud API)는 그 사람의 반응을 지운다. Instagram 은 그대로.
+- `/webhooks/meta` 로 `whatsapp_business_account` 웹훅이 오면 처리하지 않고 경로를 바꾸라는 경고를 남긴다.
+
+### Fixed
+
+- 재발송(`resendMessage`)이 새 메시지 id 를 저장하지 않아, 재발송한 메시지의 이후 상태 콜백(전달 · 실패)이 어느 행에도 닿지 않던 것. 저장소가 `updateChannelMessageId` 를 구현하면 새 id 로 옮기고 그 id 로 상태를 갱신한다. 구현하지 않으면 지금처럼 동작하고 경고를 남긴다.
+- 로그에 고객 정보가 남던 것: 번호 · Instagram 사용자 id 는 끝 4자리만(`maskIdentifier`), 템플릿 실패 로그는 변수 값 대신 키만, 알 수 없는 Twilio 웹훅은 본문 대신 키 이름만, 대화 이름 채움 · Instagram username 로그는 이름을 빼고 대화 id 만 남긴다.
+
+### 소비처가 알아야 할 것
+
+- **Instagram 웹훅 응답이 저장 뒤로 늦어지고, DB 장애 같은 지속 오류에는 500 을 준다.** Meta 는 다시 보내지만, 실패가 오래 이어지면 Meta 가 웹훅을 비활성화할 수 있다(문서상 기준 미확인). 500 이 이어지면 ERROR 로그 `Failed to process Meta webhook` 로 보인다.
+- Cloud API 를 켜려면(채널에 `whatsappProvider: 'meta_cloud'`): rawBody 원본 `Buffer` 보존(MD · MW 는 `rawBody: true` 로 이미 됨, MV 는 `RAW_BODY_JSON_URL_PREFIXES` 에 경로 추가 필요) · 인증 미들웨어 허용 목록(MV `PUBLIC_WEBHOOK_PATHS`) · `whatsappCloud.appSecret` · `webhookVerifyToken` · `mediaUploader` · `whatsappCloudTemplateResolver`. README 「WhatsApp (Cloud API)」 체크리스트.
+- 템플릿 quick-reply 버튼으로 분기하는 소비처(MV-497 등): Cloud API 는 발송 때 버튼 payload 를 싣지 않으면 탭 웹훅의 payload 에 버튼 문구를 넣는다. `whatsappCloudTemplateResolver` 가 `components` 에 `quick_reply` payload 를 넣어 돌려줘야 `buttonPayload` 분기가 유지된다.
+- Cloud API 번호는 `syncMessages` 가 아무것도 가져오지 않는다(목록 조회 API 가 없다). 수신 기록은 웹훅이 유일한 원천이다.
+- `from`(전화번호) 없이 오는 메시지(사용자 이름 BSUID 전용 고객)는 아직 저장하지 않고 건너뛴다. 모양을 실측한 뒤 다룬다.
+- `messaging_account_id` 는 `whatsappCloud.messagingAccountId` 를 설정했을 때만 싣는다. 실번호 왕복(P2)에서 필요 여부를 확인한다.
+- 이미 `meta_cloud` 로 설정했는데 `WhatsAppCloudAdapter` 가 주입되지 않으면 발송은 Twilio 로 떨어지지 않고 BadRequest 로 거부한다.
+
 ## [1.10.5] - 2026-12-09
 
 ### Fixed
