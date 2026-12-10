@@ -231,8 +231,11 @@ export interface OmnichannelModuleOptions {
 
   /**
    * Cloud API 번호로 템플릿을 보낼 때, 호스트가 넘긴 템플릿 값(지금은 Twilio ContentSid)을 Cloud API
-   * 템플릿(이름 + 언어 + 구성 요소)으로 바꾼다. 대응표는 서비스별 템플릿 복사(A4
-   * `migrate_message_templates`) 결과로 호스트가 채운다. `null` 이면 그 템플릿은 보내지 않는다.
+   * 템플릿(이름 + 언어 + 구성 요소)으로 바꾼다. `null` 이면 그 템플릿은 보내지 않는다.
+   *
+   * Twilio 에서 옮겨 온(`migrate_message_templates`) 템플릿이면 `createTwilioMigratedTemplateResolver` 를
+   * 그대로 넘긴다(1.13.0~) — Twilio 는 Meta 이름에 ContentSid 를 붙이고 변수 번호를 다시 매기므로, 직접 짤 때도
+   * 변수를 번호순으로 본문에 넣으면 안 된다(README 「템플릿 대응」).
    *
    * `cloud:<언어>:<이름>` 형식(`encodeCloudTemplateId`)으로 넘긴 값은 이 훅을 거치지 않는다.
    * @since 1.11.0

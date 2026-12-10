@@ -19,4 +19,6 @@ __exportStar(require("./signature"), exports);
 __exportStar(require("./webhook-parser"), exports);
 __exportStar(require("./send"), exports);
 __exportStar(require("./media"), exports);
+__exportStar(require("./template-mapping"), exports);
+__exportStar(require("./template-resolver"), exports);
 //# sourceMappingURL=index.js.map

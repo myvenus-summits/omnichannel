@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.13.0] - 2026-12-10
+
+### Added
+
+- `createTwilioMigratedTemplateResolver(options)` — Twilio 에서 옮겨 온(`migrate_message_templates`) 템플릿용 `whatsappCloudTemplateResolver`. 호스트는 ContentSid 를 그대로 넘기고, 패키지가 그 채널의 Twilio Content 정의(`/v2/ContentAndApprovals`)와 Cloud 메시징 계정 템플릿 목록(`/{messagingAccountId}/message_templates`)을 읽어 바꾼다. 서비스 DB 대응표는 두지 않는다. (AXRND-188)
+  - 찾는 법: Twilio 는 Meta 에 `<심사 이름>_<ContentSid 소문자>` 로 등록한다(12-10 MW 계정 실측 67/67 — 문서에는 없다). 이름 꼬리의 ContentSid 로 찾고, 꼬리가 없을 때만 심사 이름 + 언어가 정확히 같은 것 하나를 쓴다(같은 심사 이름이 실측 28쌍).
+  - 인자: Twilio 가 변수 번호를 다시 매기므로 Meta 본문 인자는 Twilio 본문에 변수가 **나온 순서**로, URL 버튼 변수는 그 버튼 인자로 싣는다(실측 67/67 · 31/31). 헤더 미디어 `link` · 헤더 텍스트 · 빠른 답장 `payload`(Twilio 버튼 id) · 코드 복사 버튼도 만든다.
+  - 만든 인자가 Meta 템플릿 구조(본문 · 헤더 인자 수, 헤더 형식, 버튼 변수)와 맞지 않으면 `null` + `onMiss`(ContentSid · 템플릿 이름 · 사유만, 변수 값은 싣지 않는다) — 보내지 않는다. 목록을 읽지 못하면 예외(대응 없음과 구분), 읽어 둔 목록이 있으면 묵은 목록으로 계속한다.
+  - 목록 캐시: 계정마다 10분(`cacheTtlMs`), 캐시에 없는 ContentSid · 템플릿은 캐시가 1분(`missRefreshMs`) 넘게 묵었으면 한 번 더 읽는다. 동시에 와도 한 번만 읽는다.
+- `findCloudTemplateForContent` · `buildCloudTemplateFromTwilioContent` — 위 resolver 의 몸통(외부 호출 없음). 옮긴 계정 전체를 미리 대조하는 데 쓴다.
+
+### 소비처가 알아야 할 것
+
+- 1.11.0 의 `WhatsAppCloudTemplate.components` 를 생략했을 때의 기본값(변수를 번호순으로 본문에)은 Twilio 에서 옮겨 온 템플릿 중 버튼 변수 · 반복 변수가 있는 것에서 틀린다(MW 실측 31/67). 직접 resolver 를 짰다면 이 헬퍼로 바꾼다.
+- 채널 자격증명에 `whatsappCloud.messagingAccountId`(템플릿을 옮겨 받은 우리 메시징 계정)가 있어야 한다.
+- 미디어 · 카드 · 빠른 답장 템플릿과 MD · MV 계정의 이름 규칙은 미측정이다(Meta 쪽을 읽을 토큰이 없었다) — 옮긴 직후 계정 전체를 대조한다.
+
 ## [1.12.0] - 2026-12-10
 
 ### Added

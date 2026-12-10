@@ -1143,6 +1143,7 @@ const token = await whatsAppAdapter.generateAccessToken('user-identity');
    `channelCredentialsResolver` 결과 → 모듈 기본값 순으로 찾는다.
 7. **템플릿** `whatsappCloudTemplateResolver`: 호스트가 넘기는 템플릿 값(Twilio ContentSid)을
    Cloud API 템플릿(이름 + 언어 + 구성 요소)으로 바꾼다. `cloud:<언어>:<이름>` 으로 넘기면 거치지 않는다.
+   Twilio 에서 옮겨 온 템플릿이면 아래 「템플릿 대응」의 `createTwilioMigratedTemplateResolver` 를 넘긴다.
 8. Meta 앱 웹훅 콜백을 `https://<호스트>/webhooks/whatsapp-cloud` 로 등록하고 `messages` field 를 구독한다.
 
 #### 병행 기간 중복 막기
@@ -1151,6 +1152,46 @@ const token = await whatsAppAdapter.generateAccessToken('user-identity');
 `whatsappProvider` 와 같은 경로로 온 것만 저장하고, 다른 경로로 온 것은 버린다(200 — 다시 오지 않는다).
 상태 콜백은 메시지 id 로 찾으므로 경로를 가리지 않는다. 그래서 설정을 먼저 바꾸고, 그 값이 모든 인스턴스에
 닿은 뒤에 수신 라우팅을 옮긴다.
+
+#### 템플릿 대응 (Twilio 에서 옮겨 온 템플릿)
+
+`@since 1.13.0` (AXRND-188). 호스트는 지금처럼 ContentSid 를 넘기고, 패키지가 그 채널의 Twilio Content 정의와
+Cloud 메시징 계정의 템플릿 목록을 읽어 바꾼다. 서비스 DB 에 대응표를 두지 않는다.
+
+```typescript
+import { createTwilioMigratedTemplateResolver } from '@myvenus-summits/omnichannel';
+
+OmnichannelModule.forRootAsync({
+  useFactory: (channelConfigs: ChannelConfigService) => ({
+    // ...
+    whatsappCloudTemplateResolver: createTwilioMigratedTemplateResolver({
+      getCredentials: async ({ channelConfigId }) => {
+        if (!channelConfigId) return null;
+        const creds = await channelConfigs.resolveCredentials(channelConfigId); // channelCredentialsResolver 와 같은 값
+        return { twilio: creds.twilio, whatsappCloud: creds.whatsappCloud };
+      },
+      onMiss: ({ templateId, reason }) => logger.warn(`Cloud 템플릿 대응 없음 ${templateId}: ${reason}`),
+    }),
+  }),
+});
+```
+
+- **필요한 값**: 채널의 Twilio 계정(`accountSid` · `authToken`)과 Cloud `accessToken` · `messagingAccountId`(템플릿을
+  옮겨 받은 우리 메시징 계정). 하나라도 없으면 `null` — 보내지 않는다.
+- **찾는 법**(12-10 실측, MW 계정 67개): Twilio 는 Meta 에 `<심사 이름>_<ContentSid 소문자>` 로 등록한다. 그래서 이름
+  꼬리의 ContentSid 로 찾는다. 같은 심사 이름이 여럿이라(실측 28쌍) 심사 이름만으로는 고르지 않는다. 꼬리가 없을 때만
+  심사 이름 + 언어가 정확히 같은 것 하나를 쓴다.
+- **인자**: Twilio 는 변수 번호를 다시 매긴다. Meta 본문 인자는 Twilio 본문에 변수가 **나온 순서**이고(같은 `{{1}}` 이
+  두 번 나오면 두 번 싣는다), URL 버튼 변수는 그 버튼의 인자가 된다. 헤더 미디어는 Twilio 미디어 URL 의 변수를 채워
+  `link` 로, 빠른 답장은 Twilio 의 버튼 id 를 `payload` 로 싣는다(버튼 id 분기 유지).
+- **보내지 않는 경우**: 만든 인자가 Meta 템플릿 구조와 맞지 않으면(개수 · 헤더 형식 · 버튼 변수) `null` + `onMiss`.
+  미디어 · 카드 · 빠른 답장 템플릿과 MD · MV 계정은 아직 실측하지 못했다 — 틀린 문장을 보내는 대신 보내지 않는다.
+  옮긴 뒤 `findCloudTemplateForContent` · `buildCloudTemplateFromTwilioContent` 로 계정 전체를 미리 대조할 수 있다.
+- **읽기 실패**(네트워크 · 자격증명)는 `null` 이 아니라 예외다 — "대응 없음"과 구분해 다시 시도할 수 있게 한다. 읽어 둔
+  목록이 있으면 묵은 목록으로 계속한다. 목록은 계정마다 10분 캐시하고, 캐시에 없는 ContentSid 는 캐시가 1분 넘게 묵었을
+  때 한 번 더 읽는다(방금 만든 템플릿).
+- Twilio 를 닫기(P5) 전에 호스트의 템플릿 참조를 Cloud 이름(`cloud:<언어>:<이름>`)으로 바꾼다 — 이 resolver 는 Twilio
+  Content 정의가 있어야 한다.
 
 #### 수신 · 상태 이벤트 훅
 

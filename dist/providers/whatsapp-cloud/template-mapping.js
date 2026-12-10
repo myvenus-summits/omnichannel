@@ -1,0 +1,215 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.variableOccurrences = variableOccurrences;
+exports.findCloudTemplateForContent = findCloudTemplateForContent;
+exports.buildCloudTemplateFromTwilioContent = buildCloudTemplateFromTwilioContent;
+const TOKEN = /\{\{\s*(\d+)\s*\}\}/g;
+const MEDIA_HEADER_FORMATS = new Set(['IMAGE', 'VIDEO', 'DOCUMENT']);
+/** `{{n}}` 를 나온 순서대로. 같은 번호가 두 번 나오면 두 번 센다. */
+function variableOccurrences(text) {
+    if (!text)
+        return [];
+    return Array.from(text.matchAll(TOKEN), (match) => match[1]);
+}
+/** Twilio 가 Meta 에 등록하는 이름의 꼬리. ContentSid 는 계정 안에서 하나뿐이라 이 꼬리로 하나만 걸린다. */
+function sidSuffix(sid) {
+    return `_${sid.toLowerCase()}`;
+}
+/**
+ * ContentSid 에 해당하는 Cloud 템플릿을 고른다.
+ * 1. 이름이 `_<ContentSid 소문자>` 로 끝나는 것(실측 규칙). ContentSid 는 계정 안에서 하나뿐이라 꼬리만으로 정해진다.
+ *    둘 이상 걸리면(이론상) `<심사 이름>_<sid>` 와 정확히 같은 것 → 언어가 같은 것 순으로 좁힌다.
+ * 2. 없으면 심사 이름 + 언어가 정확히 같은 것 — 하나일 때만(같은 이름이 여럿이면 고르지 않는다).
+ */
+function findCloudTemplateForContent(content, templates) {
+    const suffix = sidSuffix(content.sid);
+    const bySuffix = templates.filter((template) => template.name.endsWith(suffix));
+    if (bySuffix.length === 1)
+        return { template: bySuffix[0], matchedBy: 'sid_suffix' };
+    if (bySuffix.length > 1) {
+        const exactName = content.approvalName ? `${content.approvalName}${suffix}` : null;
+        for (const narrowed of [
+            bySuffix.filter((template) => template.name === exactName && template.language === content.language),
+            bySuffix.filter((template) => template.name === exactName),
+            bySuffix.filter((template) => template.language === content.language),
+        ]) {
+            if (narrowed.length === 1)
+                return { template: narrowed[0], matchedBy: 'sid_suffix' };
+        }
+        return { template: null, reason: 'ambiguous_approval_name' };
+    }
+    if (!content.approvalName)
+        return { template: null, reason: 'not_found' };
+    const byName = templates.filter((template) => template.name === content.approvalName && template.language === content.language);
+    if (byName.length === 1)
+        return { template: byName[0], matchedBy: 'approval_name' };
+    return {
+        template: null,
+        reason: byName.length > 1 ? 'ambiguous_approval_name' : 'not_found',
+    };
+}
+/** 대응을 아는 Twilio 종류. 본문을 어느 칸에서 읽는지만 다르다(`twilio/card` 는 title 이 WhatsApp 본문이 된다). */
+const BODY_FIELD = {
+    'twilio/text': 'body',
+    'twilio/media': 'body',
+    'twilio/call-to-action': 'body',
+    'twilio/quick-reply': 'body',
+    'whatsapp/card': 'body',
+    'twilio/card': 'title',
+};
+function pickTwilioType(types) {
+    const keys = Object.keys(types ?? {}).filter((key) => key in BODY_FIELD);
+    if (keys.length !== 1)
+        return null;
+    const value = types[keys[0]];
+    if (!value || typeof value !== 'object')
+        return null;
+    return { key: keys[0], value: value };
+}
+function substitute(text, variables) {
+    let missing = false;
+    const result = text.replace(TOKEN, (_whole, key) => {
+        const value = variables[key];
+        if (value === undefined || value === null) {
+            missing = true;
+            return '';
+        }
+        return value;
+    });
+    return missing ? null : result;
+}
+/**
+ * Twilio Content + 발송 변수 → Cloud API 템플릿(이름 · 언어 · 구성 요소).
+ *
+ * 인자 모양은 Meta 템플릿(`components`)이 정하고, 값은 Twilio 정의에서 변수가 나온 자리로 찾는다.
+ * 만들 수 없으면(종류 미지원 · 변수 누락 · Meta 구조와 개수가 다름) `ok: false` 와 사유 — 이 경우 보내지 않는다.
+ */
+function buildCloudTemplateFromTwilioContent(content, template, variables) {
+    if (template.parameter_format && template.parameter_format.toUpperCase() !== 'POSITIONAL') {
+        return { ok: false, reason: `parameter_format=${template.parameter_format} 는 대응하지 않는다` };
+    }
+    const picked = pickTwilioType(content.types);
+    if (!picked) {
+        return {
+            ok: false,
+            reason: `대응하지 않는 Twilio 종류(${Object.keys(content.types ?? {}).join(',') || '없음'})`,
+        };
+    }
+    const twilio = picked.value;
+    const metaComponents = template.components ?? [];
+    const components = [];
+    for (const meta of metaComponents) {
+        const type = meta.type.toUpperCase();
+        if (type === 'HEADER') {
+            const format = (meta.format ?? '').toUpperCase();
+            if (MEDIA_HEADER_FORMATS.has(format)) {
+                const source = twilio.media?.[0];
+                if (!source)
+                    return { ok: false, reason: `Meta 헤더가 ${format} 인데 Twilio 미디어가 없다` };
+                const link = substitute(source, variables);
+                if (link === null)
+                    return { ok: false, reason: '헤더 미디어 URL 의 변수가 비었다' };
+                const kind = format.toLowerCase();
+                components.push({ type: 'header', parameters: [{ type: kind, [kind]: { link } }] });
+            }
+            else if (format === 'TEXT') {
+                const metaCount = variableOccurrences(meta.text).length;
+                if (metaCount === 0)
+                    continue;
+                const keys = variableOccurrences(twilio.header_text);
+                if (keys.length !== metaCount) {
+                    return { ok: false, reason: `헤더 인자 수가 다르다(Meta ${metaCount} · Twilio ${keys.length})` };
+                }
+                const parameters = keys.map((key) => variables[key]);
+                if (parameters.some((value) => value === undefined || value === null)) {
+                    return { ok: false, reason: '헤더 변수가 비었다' };
+                }
+                components.push({
+                    type: 'header',
+                    parameters: parameters.map((text) => ({ type: 'text', text })),
+                });
+            }
+            continue;
+        }
+        if (type === 'BODY') {
+            const metaCount = variableOccurrences(meta.text).length;
+            const keys = variableOccurrences(twilio[BODY_FIELD[picked.key]]);
+            if (keys.length !== metaCount) {
+                return { ok: false, reason: `본문 인자 수가 다르다(Meta ${metaCount} · Twilio ${keys.length})` };
+            }
+            if (metaCount === 0)
+                continue;
+            const missing = keys.find((key) => variables[key] === undefined || variables[key] === null);
+            if (missing !== undefined)
+                return { ok: false, reason: `본문 변수 {{${missing}}} 가 비었다` };
+            components.push({
+                type: 'body',
+                parameters: keys.map((key) => ({ type: 'text', text: variables[key] })),
+            });
+            continue;
+        }
+        if (type === 'BUTTONS') {
+            const buttons = meta.buttons ?? [];
+            const urlActions = (twilio.actions ?? []).filter((action) => (action.type ?? '').toUpperCase() === 'URL');
+            const replyActions = (twilio.actions ?? []).filter((action) => action.id && (!action.type || action.type.toUpperCase() === 'QUICK_REPLY'));
+            const codeActions = (twilio.actions ?? []).filter((action) => (action.type ?? '').toUpperCase() === 'COPY_CODE');
+            let urlSeen = 0;
+            let replySeen = 0;
+            let codeSeen = 0;
+            for (let index = 0; index < buttons.length; index++) {
+                const button = buttons[index];
+                const buttonType = button.type.toUpperCase();
+                if (buttonType === 'URL') {
+                    const action = urlActions[urlSeen++];
+                    if (variableOccurrences(button.url).length === 0)
+                        continue;
+                    const keys = variableOccurrences(action?.url);
+                    if (keys.length !== 1) {
+                        return { ok: false, reason: `URL 버튼 ${index} 의 변수를 Twilio 에서 하나로 찾지 못했다` };
+                    }
+                    const text = variables[keys[0]];
+                    if (text === undefined || text === null) {
+                        return { ok: false, reason: `URL 버튼 변수 {{${keys[0]}}} 가 비었다` };
+                    }
+                    components.push({
+                        type: 'button',
+                        sub_type: 'url',
+                        index: String(index),
+                        parameters: [{ type: 'text', text }],
+                    });
+                }
+                else if (buttonType === 'QUICK_REPLY') {
+                    const action = replyActions[replySeen++];
+                    // payload 를 싣지 않으면 Meta 는 버튼 탭 웹훅에 버튼 문구를 넣는다 → Twilio 때의 id 를 그대로 싣는다.
+                    if (!action?.id)
+                        continue;
+                    components.push({
+                        type: 'button',
+                        sub_type: 'quick_reply',
+                        index: String(index),
+                        parameters: [{ type: 'payload', payload: action.id }],
+                    });
+                }
+                else if (buttonType === 'COPY_CODE') {
+                    const action = codeActions[codeSeen++];
+                    const code = action?.code ? substitute(action.code, variables) : null;
+                    if (!code)
+                        return { ok: false, reason: `코드 복사 버튼 ${index} 의 코드를 찾지 못했다` };
+                    components.push({
+                        type: 'button',
+                        sub_type: 'copy_code',
+                        index: String(index),
+                        parameters: [{ type: 'coupon_code', coupon_code: code }],
+                    });
+                }
+                // PHONE_NUMBER · 고정 URL · VOICE_CALL 은 인자가 없다.
+            }
+        }
+        // FOOTER 는 변수를 쓸 수 없다(Meta 규칙) — 인자가 없다.
+    }
+    return {
+        ok: true,
+        template: { name: template.name, language: template.language, components },
+    };
+}
+//# sourceMappingURL=template-mapping.js.map
