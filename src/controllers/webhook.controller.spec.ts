@@ -267,5 +267,18 @@ describe('WebhookController — WhatsApp Cloud API', () => {
         expect.stringContaining('db down'),
       );
     });
+
+    it('실패 로그(stack)에 실린 고객 번호는 가린다 — 호스트 훅 오류가 여기까지 올라온다(AXRND-501)', async () => {
+      const res = fakeRes();
+      mockWebhookService.handleWhatsAppCloudWebhook.mockRejectedValue(
+        new Error('opt-out write failed for whatsapp:+12025550142'),
+      );
+
+      await controller.handleWhatsAppCloud(requestOf(payload, { 'x-hub-signature-256': sign(raw) }, raw), payload, res);
+
+      const logged = errorSpy.mock.calls.map((c) => c.map(String).join(' ')).join('\n');
+      expect(logged).toContain('opt-out write failed for whatsapp:+*******0142');
+      expect(logged).not.toContain('12025550142');
+    });
   });
 });

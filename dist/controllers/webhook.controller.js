@@ -259,7 +259,11 @@ exports.WebhookController = WebhookController = WebhookController_1 = __decorate
     __param(0, (0, common_1.Inject)(interfaces_1.OMNICHANNEL_MODULE_OPTIONS)),
     __metadata("design:paramtypes", [Object, webhook_service_1.WebhookService])
 ], WebhookController);
+/**
+ * 실패 로그 — stack 째 남기되 번호처럼 보이는 숫자열은 가린다. 호스트 훅(AXRND-501)이 던진 오류가 여기까지
+ * 올라오므로, 그 메시지에 고객 번호가 실려 와도 로그에 남기지 않는다.
+ */
 function errorText(error) {
-    return error instanceof Error ? error.stack ?? error.message : String(error);
+    return (0, redact_1.redactDigits)(error instanceof Error ? error.stack ?? error.message : String(error), 4000);
 }
 //# sourceMappingURL=webhook.controller.js.map

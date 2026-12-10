@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.12.0] - 2026-12-10
+
+### Added
+
+- 수신 · 상태 이벤트 훅 `onInboundMessage` · `onMessageStatus` — Twilio · Cloud API 두 경로에서 같은 모양(`InboundMessageHookEvent` · `MessageStatusHookEvent`)으로 부른다. 수신거부 키워드 · 상태 실패 감지처럼 `webhooks/twilio` 라우트 미들웨어에만 붙어 있던 처리를 Cloud 수신에도 붙이는 자리다. (AXRND-501)
+  - 수신 훅은 그 번호의 공급사 경로로 와서 **저장된 뒤**에, 상태 훅은 상태를 반영한 뒤에 부른다(역행이라 건너뛴 상태 · 발신 메시지는 부르지 않는다).
+  - 실패하면 Cloud API · Instagram 은 웹훅을 500 으로 끝내 재전송을 타고, 다시 온 메시지는 저장을 건너뛰고 훅만 다시 부른다(`isRetry: true`). 판정은 메시지 metadata 의 `omnichannelInboundHook`(`pending` → `done`, `INBOUND_HOOK_METADATA_KEY`) — `IMessageRepository.updateMetadata` 가 있어야 한다. Twilio 경로는 실패를 로그로만 남긴다. 실패 로그에 싣는 호스트 오류 메시지는 6자리 이상 숫자열을 끝 4자리만 남기고 가린다(`redactDigits`) — 컨트롤러의 처리 실패 로그(`Failed to process WhatsApp Cloud webhook` · `Failed to process Meta webhook`, stack 포함)도 같다.
+
+### 소비처가 알아야 할 것
+
+- 훅을 등록하지 않으면 동작은 1.11.0 과 같다(metadata 에 아무것도 더하지 않는다).
+- 훅을 등록하면 수신 메시지 metadata 에 `omnichannelInboundHook` 키가 생기고, 웹훅 응답이 훅을 기다린다. 훅은 같은 메시지로 두 번 이상 불릴 수 있다 — 멱등이어야 한다.
+- 옮기는 동안은 Twilio 미들웨어를 남겨 두고 `whatsappProvider` 가 `meta_cloud` 인 번호만 건너뛰게 하고, 훅은 `provider === 'meta_cloud'` 만 처리한다(README 「수신 · 상태 이벤트 훅」).
+
 ## [1.11.0] - 2026-12-10
 
 ### Added

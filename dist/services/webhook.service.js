@@ -13,7 +13,7 @@ var __param = (this && this.__param) || function (paramIndex, decorator) {
 };
 var WebhookService_1;
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.WebhookService = void 0;
+exports.WebhookService = exports.INBOUND_HOOK_METADATA_KEY = void 0;
 exports.isPlaceholderContactName = isPlaceholderContactName;
 exports.isAdReferral = isAdReferral;
 exports.shouldReplaceConversationReferral = shouldReplaceConversationReferral;
@@ -28,6 +28,33 @@ const message_service_1 = require("./message.service");
 const interfaces_1 = require("../interfaces");
 const unique_violation_1 = require("./unique-violation");
 const redact_1 = require("../utils/redact");
+const whatsapp_error_codes_1 = require("../providers/whatsapp-error-codes");
+/**
+ * 수신 훅 진행 표시(AXRND-501) — 메시지 metadata 의 키. 저장할 때 `pending`, 훅이 끝나면 `done`.
+ * 재전송으로 이미 저장된 메시지가 다시 오면 `pending` 일 때만 훅을 다시 부른다. 이 표시가 없는 메시지
+ * (훅을 등록하기 전에 저장된 것)는 다시 부르지 않는다.
+ */
+exports.INBOUND_HOOK_METADATA_KEY = 'omnichannelInboundHook';
+/** 훅이 실패했을 때 웹훅을 실패로 끝내면 공급사가 다시 보내 주는 경로인가(Cloud API · Instagram). */
+function redeliversOnFailure(channel, provider) {
+    return channel === 'instagram' || provider === 'meta_cloud';
+}
+function stringOrNull(value) {
+    return typeof value === 'string' && value.length > 0 ? value : null;
+}
+/** 호스트 훅이 던진 오류를 로그에 실을 문자열로 — 번호처럼 보이는 숫자열은 가린다. */
+function errorText(error) {
+    return (0, redact_1.redactDigits)(error instanceof Error ? error.message : String(error));
+}
+/** 훅 이벤트의 본문 · 버튼 칸 — 저장된 메시지에서 꺼낸다(처음 부를 때와 다시 부를 때가 같다). */
+function hookMessageFields(message) {
+    const metadata = (message.metadata ?? {});
+    return {
+        text: stringOrNull(message.contentText),
+        buttonPayload: stringOrNull(metadata.buttonPayload),
+        buttonText: stringOrNull(metadata.buttonText),
+    };
+}
 /**
  * 아직 "실명"이 아닌 대화 이름인지 판정한다.
  *
@@ -177,6 +204,9 @@ let WebhookService = WebhookService_1 = class WebhookService {
         this.metaWebhookVerifyToken = options?.meta?.webhookVerifyToken ?? '';
         this.webhookChannelResolver = options?.webhookChannelResolver ?? null;
         this.mediaUrlTransformer = options?.mediaUrlTransformer ?? null;
+        if (options?.onInboundMessage && !messageRepository.updateMetadata) {
+            this.logger.warn('onInboundMessage 가 등록됐지만 IMessageRepository.updateMetadata 가 없다 — 훅이 실패해도 재전송 때 다시 부르지 않는다');
+        }
         // Gateway 주입 확인 로그
         if (!this.omnichannelGateway) {
             this.logger.error('⚠️ OmnichannelGateway was not injected! Real-time updates will NOT work.');
@@ -255,7 +285,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
                 await this.handleMessageEvent(event, channel, preResolvedConfig, inboundProvider);
                 break;
             case 'status_update':
-                await this.handleStatusUpdate(event);
+                await this.handleStatusUpdate(event, channel, inboundProvider);
                 break;
             case 'conversation_created':
                 await this.handleConversationCreated(event, channel);
@@ -273,33 +303,16 @@ let WebhookService = WebhookService_1 = class WebhookService {
         // 메시지 중복 체크를 conversation 생성 전에 수행 (불필요한 conversation 생성 방지)
         const existingMessage = await this.messageRepository.findByChannelMessageId(event.message.channelMessageId);
         if (existingMessage) {
+            if (this.isInboundHookPending(existingMessage)) {
+                // 앞선 시도에서 저장은 됐지만 수신 훅이 실패했다(AXRND-501) — 저장은 건너뛰고 훅만 다시 부른다.
+                await this.retryInboundHook(existingMessage, event, channel, preResolvedConfig, inboundProvider);
+                return;
+            }
             this.logger.log(`Message ${event.message.channelMessageId} already exists, skipping`);
             return;
         }
         // Resolve clinic/channel config from webhook identifier (멀티테넌트)
-        let clinicId = null;
-        let tenantContext = {};
-        let channelConfigId = null;
-        // 컨트롤러에서 서명 검증 시 이미 resolve된 config 가 있으면 그것을 쓴다 (중복 조회 방지)
-        let resolvedConfig = preResolvedConfig ?? null;
-        if (!resolvedConfig && this.webhookChannelResolver) {
-            try {
-                const resolverIdentifier = event.channelAccountId || event.contactIdentifier;
-                resolvedConfig = await this.webhookChannelResolver(channel, resolverIdentifier);
-            }
-            catch (error) {
-                // Cloud API 수신은 채널을 모르면 공급사를 판정할 수 없어 건너뛰게 된다. 200 을 주면 Meta 가 다시
-                // 보내지 않아 메시지가 사라지므로, 던져서 500 → 재전송을 탄다. Twilio 경로는 지금처럼 진행한다.
-                if (inboundProvider === 'meta_cloud')
-                    throw error;
-                this.logger.warn(`Failed to resolve channel config: ${error}`);
-            }
-        }
-        if (resolvedConfig) {
-            clinicId = resolvedConfig.clinicId;
-            tenantContext = resolvedConfig.tenantContext ?? {};
-            channelConfigId = resolvedConfig.channelConfigId;
-        }
+        const { resolvedConfig, clinicId, tenantContext, channelConfigId } = await this.resolveInboundChannel(event, channel, preResolvedConfig, inboundProvider);
         // 병행 기간 중복 막기(AXRND-188): 라우팅이 꺼진 번호는 Twilio 와 Cloud API 앱이 같은
         // 메시지를 둘 다 받는다. 번호에 설정된 공급사 경로로 온 것만 저장한다.
         if (channel === 'whatsapp' && inboundProvider) {
@@ -445,6 +458,11 @@ let WebhookService = WebhookService_1 = class WebhookService {
             mediaUrl = stored.url;
             transformedMetadata = { ...transformedMetadata, ...stored.metadata };
         }
+        // 수신 훅을 부를 메시지는 저장할 때 `pending` 을 남긴다 — 훅이 실패해 재전송이 오면 이 표시로 훅만 다시
+        // 부른다. updateMetadata 가 없으면 `done` 으로 바꿀 수 없으므로 표시하지 않는다(다시 부르지 않는다).
+        const tracksInboundHook = event.message.direction === 'inbound' &&
+            !!this.options?.onInboundMessage &&
+            !!this.messageRepository.updateMetadata;
         // 앞의 findByChannelMessageId 확인과 이 INSERT 사이에 같은 메시지가 저장될 수 있다
         // (Instagram 답장 저장과 그 echo 웹훅이 겹칠 때 — DEV-236). 이미 저장된 메시지이므로 건너뛴다.
         let message;
@@ -461,8 +479,12 @@ let WebhookService = WebhookService_1 = class WebhookService {
                 replyToMessageId,
                 replyToPreview,
                 status: event.message.direction === 'inbound' ? 'delivered' : 'sent',
-                metadata: (event.message.metadata || transformedMetadata)
-                    ? { ...event.message.metadata, ...transformedMetadata }
+                metadata: (event.message.metadata || transformedMetadata || tracksInboundHook)
+                    ? {
+                        ...event.message.metadata,
+                        ...transformedMetadata,
+                        ...(tracksInboundHook ? { [exports.INBOUND_HOOK_METADATA_KEY]: 'pending' } : {}),
+                    }
                     : null,
                 createdAt: event.message.timestamp,
             });
@@ -545,6 +567,101 @@ let WebhookService = WebhookService_1 = class WebhookService {
                 this.logger.warn(`onNewInboundConversation callback failed: ${err}`);
             });
         }
+        if (event.message.direction === 'inbound') {
+            await this.runInboundHook({
+                channel,
+                provider: channel === 'whatsapp' ? (inboundProvider ?? 'twilio') : null,
+                channelConfigId,
+                clinicId,
+                tenantContext,
+                businessIdentifier: event.channelAccountId ?? null,
+                contactIdentifier: event.contactIdentifier,
+                ...hookMessageFields(message),
+                message,
+                conversation: updatedConversation,
+                isNewConversation,
+                isRetry: false,
+            }, tracksInboundHook, inboundProvider);
+        }
+    }
+    /**
+     * 웹훅 식별자로 채널 설정을 찾는다(멀티테넌트). 컨트롤러가 서명 검증 때 이미 찾았으면 그것을 쓴다.
+     */
+    async resolveInboundChannel(event, channel, preResolvedConfig, inboundProvider) {
+        let resolvedConfig = preResolvedConfig ?? null;
+        if (!resolvedConfig && this.webhookChannelResolver) {
+            try {
+                const resolverIdentifier = event.channelAccountId || event.contactIdentifier;
+                resolvedConfig = await this.webhookChannelResolver(channel, resolverIdentifier);
+            }
+            catch (error) {
+                // Cloud API 수신은 채널을 모르면 공급사를 판정할 수 없어 건너뛰게 된다. 200 을 주면 Meta 가 다시
+                // 보내지 않아 메시지가 사라지므로, 던져서 500 → 재전송을 탄다. Twilio 경로는 지금처럼 진행한다.
+                if (inboundProvider === 'meta_cloud')
+                    throw error;
+                this.logger.warn(`Failed to resolve channel config: ${error}`);
+            }
+        }
+        return {
+            resolvedConfig,
+            clinicId: resolvedConfig?.clinicId ?? null,
+            tenantContext: resolvedConfig?.tenantContext ?? {},
+            channelConfigId: resolvedConfig?.channelConfigId ?? null,
+        };
+    }
+    isInboundHookPending(message) {
+        return (!!this.options?.onInboundMessage &&
+            message.direction === 'inbound' &&
+            message.metadata?.[exports.INBOUND_HOOK_METADATA_KEY] === 'pending');
+    }
+    /** 저장은 됐지만 수신 훅이 실패했던 메시지 — 재전송이 왔을 때 훅만 다시 부른다(AXRND-501). */
+    async retryInboundHook(message, event, channel, preResolvedConfig, inboundProvider) {
+        const conversation = await this.conversationRepository.findOne(message.conversationId);
+        if (!conversation) {
+            this.logger.warn(`Inbound hook retry skipped for ${message.channelMessageId}: conversation ${message.conversationId} not found`);
+            return;
+        }
+        const resolved = await this.resolveInboundChannel(event, channel, preResolvedConfig, inboundProvider);
+        this.logger.log(`Retrying inbound hook for ${message.channelMessageId}`);
+        await this.runInboundHook({
+            channel,
+            provider: channel === 'whatsapp' ? (inboundProvider ?? 'twilio') : null,
+            channelConfigId: resolved.channelConfigId ?? conversation.channelConfigId ?? null,
+            clinicId: resolved.clinicId ?? conversation.clinicId ?? null,
+            tenantContext: resolved.tenantContext,
+            businessIdentifier: event.channelAccountId ?? null,
+            contactIdentifier: event.contactIdentifier,
+            ...hookMessageFields(message),
+            message,
+            conversation,
+            isNewConversation: false,
+            isRetry: true,
+        }, true, inboundProvider);
+    }
+    /**
+     * 수신 훅을 부르고, 끝나면 진행 표시를 `done` 으로 바꾼다. 실패하면 재전송해 주는 경로(Cloud API ·
+     * Instagram)는 던져서 웹훅을 500 으로 끝내고, Twilio 경로는 로그만 남긴다(다시 오지 않는다).
+     */
+    async runInboundHook(hookEvent, tracked, inboundProvider) {
+        const hook = this.options?.onInboundMessage;
+        if (!hook)
+            return;
+        const messageId = hookEvent.message.channelMessageId;
+        try {
+            await hook(hookEvent);
+            if (tracked && this.messageRepository.updateMetadata) {
+                await this.messageRepository.updateMetadata(hookEvent.message.id, {
+                    [exports.INBOUND_HOOK_METADATA_KEY]: 'done',
+                });
+            }
+        }
+        catch (error) {
+            if (redeliversOnFailure(hookEvent.channel, inboundProvider)) {
+                this.logger.error(`Inbound hook failed for ${messageId} — 실패 응답으로 재전송을 기다린다: ${errorText(error)}`);
+                throw error;
+            }
+            this.logger.error(`Inbound hook failed for ${messageId} (재전송 없음): ${errorText(error)}`);
+        }
     }
     /**
      * id 로 온 수신 미디어를 내려받아 호스트 `mediaUploader` 로 올린다(Cloud API).
@@ -617,7 +734,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
             }
         })();
     }
-    async handleStatusUpdate(event) {
+    async handleStatusUpdate(event, channel, inboundProvider) {
         if (!event.status)
             return;
         const { messageId, status, watermark, errorCode, errorMessage } = event.status;
@@ -664,6 +781,36 @@ let WebhookService = WebhookService_1 = class WebhookService {
         if (message && this.omnichannelGateway) {
             this.omnichannelGateway.emitMessageStatusUpdate(message.conversationId, messageId, status, errorMetadata);
             this.logger.log(`🔔 Broadcast message status update: ${messageId} -> ${status}`);
+        }
+        await this.runStatusHook({
+            channel,
+            provider: channel === 'whatsapp' ? (inboundProvider ?? 'twilio') : null,
+            messageId,
+            status,
+            errorCode: errorCode ?? null,
+            errorMessage: errorMessage ?? null,
+            errorCategory: channel === 'whatsapp' && errorCode !== undefined && errorCode !== null
+                ? (0, whatsapp_error_codes_1.classifyWhatsAppError)(errorCode)
+                : null,
+            message,
+            businessIdentifier: event.channelAccountId ?? null,
+            contactIdentifier: event.contactIdentifier || null,
+        }, inboundProvider);
+    }
+    /** 상태 훅(AXRND-501). 실패 처리는 수신 훅과 같다 — 재전송해 주는 경로는 던지고, Twilio 는 로그만. */
+    async runStatusHook(hookEvent, inboundProvider) {
+        const hook = this.options?.onMessageStatus;
+        if (!hook)
+            return;
+        try {
+            await hook(hookEvent);
+        }
+        catch (error) {
+            if (redeliversOnFailure(hookEvent.channel, inboundProvider)) {
+                this.logger.error(`Status hook failed for ${hookEvent.messageId} -> ${hookEvent.status} — 실패 응답으로 재전송을 기다린다: ${errorText(error)}`);
+                throw error;
+            }
+            this.logger.error(`Status hook failed for ${hookEvent.messageId} -> ${hookEvent.status} (재전송 없음): ${errorText(error)}`);
         }
     }
     async handleReactionEvent(event) {

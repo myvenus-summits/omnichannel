@@ -1130,7 +1130,8 @@ const token = await whatsAppAdapter.generateAccessToken('user-identity');
    (정확 일치 목록이면 그 경로 그대로). 서명은 패키지가 검증하므로 호스트 Meta 서명 미들웨어를 이 경로에 걸 필요는 없다.
 3. **Twilio 라우트 전용 미들웨어**: `webhooks/twilio` · `webhooks/twilio/status` 에만 붙인 처리(수신거부 키워드
    STOP · START, 통화 동의 응답, 상태 실패 감지 · 알림, 동시성 제한 등)는 Cloud 수신을 타지 않는다. 번호를 돌리기 전에
-   Cloud 수신에도 같은 처리를 붙인다 — Cloud body 는 JSON 이고 모양이 다르다.
+   같은 처리를 아래 「수신 · 상태 이벤트 훅」(`onInboundMessage` · `onMessageStatus`)에 붙인다. 붙이지 않고 번호를
+   돌리면 STOP 이 수신거부로 반영되지 않는다.
 4. **모듈 옵션** `whatsappCloud`: `appSecret` · `webhookVerifyToken` (앱 단위), 필요하면 기본 `accessToken`.
 5. **채널 설정**: `webhookChannelResolver` · `channelCredentialsResolver` 결과에 **같은 값으로**
    `whatsappProvider: 'meta_cloud'` 와 `whatsappCloud: { phoneNumberId, accessToken? }`.
@@ -1150,6 +1151,33 @@ const token = await whatsAppAdapter.generateAccessToken('user-identity');
 `whatsappProvider` 와 같은 경로로 온 것만 저장하고, 다른 경로로 온 것은 버린다(200 — 다시 오지 않는다).
 상태 콜백은 메시지 id 로 찾으므로 경로를 가리지 않는다. 그래서 설정을 먼저 바꾸고, 그 값이 모든 인스턴스에
 닿은 뒤에 수신 라우팅을 옮긴다.
+
+#### 수신 · 상태 이벤트 훅
+
+`@since 1.12.0` (AXRND-501). Twilio · Cloud API 두 경로에서 **같은 모양**으로 부른다 — Twilio 폼 body 와 Cloud JSON
+body 를 호스트가 따로 읽지 않는다.
+
+| 옵션 | 언제 | 넘기는 것 |
+|---|---|---|
+| `onInboundMessage(event)` | 수신 메시지를 **저장한 뒤**(화면 알림까지 끝난 뒤) | `channel` · `provider` · `channelConfigId` · `clinicId` · `tenantContext` · `businessIdentifier` · `contactIdentifier` · `text` · `buttonPayload` · `buttonText` · 저장된 `message` · `conversation` · `isNewConversation` · `isRetry` |
+| `onMessageStatus(event)` | 상태를 반영한 뒤(역행이라 건너뛴 상태는 안 부른다) | `channel` · `provider` · `messageId` · `status` · `errorCode` · `errorMessage` · `errorCategory`(`classifyWhatsAppError`) · `message`(없으면 null) · `businessIdentifier` · `contactIdentifier` |
+
+- 그 번호의 `whatsappProvider` 경로로 와서 저장된 수신만 부른다. 병행 기간에 다른 경로로 온 같은 메시지는 저장도 훅도 없다.
+- **실패하면**: Cloud API · Instagram 은 웹훅이 500 으로 끝나 Meta 가 다시 보낸다. 다시 온 메시지는 저장을 건너뛰고
+  **훅만 다시 부른다**(`isRetry: true`). 메시지 metadata 의 `omnichannelInboundHook`(`pending` → `done`)로 판정하므로
+  `IMessageRepository.updateMetadata`(병합)가 필요하다 — 없으면 다시 부르지 않는다(시작할 때 경고). Twilio 경로는 다시
+  보내지 않으므로 실패를 ERROR 로그로만 남긴다. 상태 훅도 같다(Cloud API 는 같은 상태로 다시 불린다).
+- 그래서 같은 메시지 · 상태로 **두 번 이상 불릴 수 있다 — 멱등이어야 한다**.
+- 웹훅 응답이 훅을 기다린다. 발송 · 외부 호출처럼 오래 걸리는 일은 큐로 넘긴다. 상태 콜백은 발송량의 몇 배로 오므로
+  필요 없는 상태는 맨 앞에서 거른다.
+
+**Twilio 라우트 미들웨어에서 옮기는 순서**(이전 기간 두 번 처리 막기):
+
+1. 처리 본체(수신거부 반영 · 실패 알림 등)를 서비스 함수로 두고, 훅에서는 `provider === 'meta_cloud'` 일 때만 부른다.
+2. 기존 Twilio 미들웨어는 그대로 두되, 채널 설정의 `whatsappProvider` 가 `meta_cloud` 인 번호면 건너뛴다(패키지가
+   그 번호의 Twilio 경로 수신을 저장하지 않는 것과 같은 규칙). 그래야 sender 를 지우기 전까지 두 경로로 같은 메시지가
+   와도 한 번만 처리된다.
+3. Twilio 를 끊으면(A9) 미들웨어를 지우고 훅의 `provider` 조건을 뗀다.
 
 #### 오류 분류
 

@@ -32,7 +32,7 @@ import {
   type ResolvedChannelConfig,
 } from '../interfaces';
 import { answerHubChallenge, signatureFailureReason } from '../providers/whatsapp-cloud/signature';
-import { maskIdentifier } from '../utils/redact';
+import { maskIdentifier, redactDigits } from '../utils/redact';
 
 /**
  * Meta 웹훅 실패 응답. 예외를 던지지 않고 상태 코드만 정한다 — 던지면 호스트 전역 예외 필터가 받아
@@ -260,6 +260,10 @@ export class WebhookController {
   }
 }
 
+/**
+ * 실패 로그 — stack 째 남기되 번호처럼 보이는 숫자열은 가린다. 호스트 훅(AXRND-501)이 던진 오류가 여기까지
+ * 올라오므로, 그 메시지에 고객 번호가 실려 와도 로그에 남기지 않는다.
+ */
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.stack ?? error.message : String(error);
+  return redactDigits(error instanceof Error ? error.stack ?? error.message : String(error), 4000);
 }
