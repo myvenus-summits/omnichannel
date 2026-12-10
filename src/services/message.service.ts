@@ -11,7 +11,7 @@ import { InstagramAdapter } from '../adapters/instagram.adapter';
 import { WhatsAppCloudAdapter } from '../adapters/whatsapp-cloud.adapter';
 import type { AdapterCredentialsOverride, ChannelAdapter } from '../adapters/channel.adapter.interface';
 import { ConversationService } from './conversation.service';
-import type { MessageDirection, MessageStatus, SendMessageResult, WhatsAppProvider } from '../types';
+import type { MessageDirection, MessageStatus, SendMessageResult } from '../types';
 import { isUniqueViolation } from './unique-violation';
 import {
   encodeCloudTemplateId,
@@ -84,7 +84,9 @@ export class MessageService {
   private adapterFor(
     channel: string,
     credentials: AdapterCredentialsOverride | undefined,
-  ): { adapter: ChannelAdapter; provider: WhatsAppProvider | null } {
+  ):
+    | { provider: 'meta_cloud'; adapter: WhatsAppCloudAdapter }
+    | { provider: 'twilio' | null; adapter: ChannelAdapter } {
     if (channel === 'instagram') return { adapter: this.instagramAdapter, provider: null };
     if (credentials?.whatsappProvider === 'meta_cloud') {
       if (!this.whatsappCloudAdapter) {
@@ -209,13 +211,13 @@ export class MessageService {
     }
 
     let result!: SendMessageResult;
-    const { adapter, provider } = this.adapterFor(conversation.channel, credentials);
+    const selected = this.adapterFor(conversation.channel, credentials);
+    const { adapter } = selected;
     let cloudTemplate: WhatsAppCloudTemplate | null = null;
 
     if (dto.contentType === 'template' && dto.templateId) {
-      if (provider === 'meta_cloud') {
-        // adapterFor 가 meta_cloud 일 때 Cloud 어댑터를 돌려준다(없으면 이미 던졌다).
-        const cloudAdapter = adapter as WhatsAppCloudAdapter;
+      if (selected.provider === 'meta_cloud') {
+        const cloudAdapter = selected.adapter;
         cloudTemplate = await this.resolveCloudTemplate(
           dto.templateId,
           dto.templateVariables ?? {},
@@ -603,7 +605,8 @@ export class MessageService {
           trackedId = newId;
         } catch (error) {
           this.logger.warn(
-            `Message ${messageId} resent as ${newId}, but updating channelMessageId failed: ${error}`,
+            `Message ${messageId} resent as ${newId}, but updating channelMessageId failed — ` +
+              `status callbacks for ${newId} will not reach this message: ${error}`,
           );
         }
       } else {

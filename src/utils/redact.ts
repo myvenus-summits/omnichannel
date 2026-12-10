@@ -15,3 +15,15 @@ export function maskIdentifier(value: string | null | undefined): string {
   if (body.length <= 4) return `${prefix}${'*'.repeat(body.length)}`;
   return `${prefix}${'*'.repeat(body.length - 4)}${body.slice(-4)}`;
 }
+
+/**
+ * 고객이 정한 파일명 → 호스트에 넘길 값. 경로 구분자 · 제어문자를 빼고 이름만, 200자까지.
+ * 호스트가 저장소 키를 이 값으로 만들어도 경로를 벗어나지 않게 한다.
+ */
+export function safeFileName(name: string | undefined): string | undefined {
+  if (!name) return undefined;
+  const base = name.split(/[\\/]/).pop() ?? '';
+  // eslint-disable-next-line no-control-regex
+  const cleaned = base.replace(/[\u0000-\u001f\u007f]/g, '').replace(/^\.+/, '').trim().slice(0, 200);
+  return cleaned || undefined;
+}

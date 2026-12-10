@@ -17,13 +17,6 @@ exports.WhatsAppCloudAdapter = void 0;
 const common_1 = require("@nestjs/common");
 const interfaces_1 = require("../interfaces");
 const whatsapp_cloud_1 = require("../providers/whatsapp-cloud");
-/**
- * WhatsApp Cloud API(Meta 직결) 어댑터 — AXRND-188.
- *
- * Twilio 어댑터(`WhatsAppAdapter`)와 같은 `whatsapp` 채널을 맡는다. 어느 쪽을 쓸지는 채널 설정의
- * `whatsappProvider` 로 `MessageService` 가 고른다. Graph 호출 · 웹훅 파싱 · 서명은 Nest 에 기대지 않는
- * `src/providers/whatsapp-cloud/` 에 있고, 이 클래스는 설정을 합쳐 그것을 부르는 얇은 층이다.
- */
 let WhatsAppCloudAdapter = WhatsAppCloudAdapter_1 = class WhatsAppCloudAdapter {
     logger = new common_1.Logger(WhatsAppCloudAdapter_1.name);
     defaults;

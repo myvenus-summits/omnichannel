@@ -12,5 +12,6 @@ export interface DownloadedMedia {
 export declare function downloadWhatsAppMedia(mediaId: string, accessToken: string, options?: {
     graphApiVersion?: string;
     fetchImpl?: typeof fetch;
+    maxBytes?: number;
 }): Promise<DownloadedMedia | null>;
 //# sourceMappingURL=media.d.ts.map

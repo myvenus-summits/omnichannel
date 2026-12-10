@@ -160,12 +160,12 @@ let MessageService = MessageService_1 = class MessageService {
             }
         }
         let result;
-        const { adapter, provider } = this.adapterFor(conversation.channel, credentials);
+        const selected = this.adapterFor(conversation.channel, credentials);
+        const { adapter } = selected;
         let cloudTemplate = null;
         if (dto.contentType === 'template' && dto.templateId) {
-            if (provider === 'meta_cloud') {
-                // adapterFor 가 meta_cloud 일 때 Cloud 어댑터를 돌려준다(없으면 이미 던졌다).
-                const cloudAdapter = adapter;
+            if (selected.provider === 'meta_cloud') {
+                const cloudAdapter = selected.adapter;
                 cloudTemplate = await this.resolveCloudTemplate(dto.templateId, dto.templateVariables ?? {}, { channelConfigId: conversation.channelConfigId ?? null, clinicId: conversation.clinicId ?? null });
                 result = await cloudAdapter.sendTemplate(conversation.contactIdentifier, cloudTemplate, dto.templateVariables ?? {}, credentials);
             }
@@ -427,7 +427,8 @@ let MessageService = MessageService_1 = class MessageService {
                     trackedId = newId;
                 }
                 catch (error) {
-                    this.logger.warn(`Message ${messageId} resent as ${newId}, but updating channelMessageId failed: ${error}`);
+                    this.logger.warn(`Message ${messageId} resent as ${newId}, but updating channelMessageId failed — ` +
+                        `status callbacks for ${newId} will not reach this message: ${error}`);
                 }
             }
             else {

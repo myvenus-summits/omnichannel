@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
-import { WebhookService, isStatusRegression, safeFileName } from './webhook.service';
+import { WebhookService, isStatusRegression } from './webhook.service';
+import { safeFileName } from '../utils/redact';
 import { WhatsAppAdapter } from '../adapters/whatsapp.adapter';
 import { WhatsAppCloudAdapter } from '../adapters/whatsapp-cloud.adapter';
 import { InstagramAdapter } from '../adapters/instagram.adapter';

@@ -32,9 +32,10 @@ const MAX_MEDIA_BYTES = 100 * 1024 * 1024;
 export async function downloadWhatsAppMedia(
   mediaId: string,
   accessToken: string,
-  options: { graphApiVersion?: string; fetchImpl?: typeof fetch } = {},
+  options: { graphApiVersion?: string; fetchImpl?: typeof fetch; maxBytes?: number } = {},
 ): Promise<DownloadedMedia | null> {
   const fetchImpl = options.fetchImpl ?? fetch;
+  const maxBytes = options.maxBytes ?? MAX_MEDIA_BYTES;
   const lookup = await callGraph<{ url?: unknown; mime_type?: unknown; file_size?: unknown }>(
     `${graphRoot(options.graphApiVersion)}/${encodeURIComponent(mediaId)}`,
     { accessToken },
@@ -58,14 +59,43 @@ export async function downloadWhatsAppMedia(
   if (!response.ok) return null;
 
   const declared = Number(response.headers.get('content-length'));
-  if (Number.isFinite(declared) && declared > MAX_MEDIA_BYTES) return null;
+  if (Number.isFinite(declared) && declared > maxBytes) return null;
 
-  const data = Buffer.from(await response.arrayBuffer());
-  if (data.length > MAX_MEDIA_BYTES) return null;
+  const data = await readCapped(response, maxBytes);
+  if (!data) return null;
 
   const lookupMime = typeof lookup.body?.mime_type === 'string' ? lookup.body.mime_type : undefined;
   return {
     data,
     mimeType: response.headers.get('content-type') ?? lookupMime ?? 'application/octet-stream',
   };
+}
+
+/**
+ * 본문을 상한까지만 읽는다. content-length 가 없는(chunked) 응답도 상한을 넘는 순간 읽기를 멈춘다 —
+ * 다 받은 뒤에 버리면 상한만큼 메모리를 이미 쓴 뒤다. 실패 · 초과는 `null`.
+ */
+async function readCapped(response: Response, maxBytes: number): Promise<Buffer | null> {
+  try {
+    if (!response.body) {
+      const whole = Buffer.from(await response.arrayBuffer());
+      return whole.length > maxBytes ? null : whole;
+    }
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+    return Buffer.concat(chunks, total);
+  } catch {
+    return null;
+  }
 }

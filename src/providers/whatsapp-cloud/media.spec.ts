@@ -104,6 +104,46 @@ describe('downloadWhatsAppMedia', () => {
   });
 });
 
+describe('downloadWhatsAppMedia — content-length 없는 응답', () => {
+  it('상한을 넘는 순간 읽기를 멈추고 null — 끝까지 받지 않는다', async () => {
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(4));
+        if (pulled >= 10) controller.close();
+      },
+    });
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ url: 'https://lookaside.fbsbx.com/x' }))
+      .mockResolvedValueOnce({ ok: true, headers: new Headers(), body } as unknown as Response);
+
+    await expect(downloadWhatsAppMedia('M', 'test-token', { fetchImpl, maxBytes: 10 })).resolves.toBeNull();
+    // 4바이트 × 3 = 12 > 10 에서 멈춘다. 10덩어리를 다 당기지 않는다.
+    expect(pulled).toBeLessThan(10);
+  });
+
+  it('상한 안이면 덩어리를 이어 붙여 돌려준다', async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2]));
+        controller.enqueue(new Uint8Array([3]));
+        controller.close();
+      },
+    });
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ url: 'https://lookaside.fbsbx.com/x', mime_type: 'image/png' }))
+      .mockResolvedValueOnce({ ok: true, headers: new Headers(), body } as unknown as Response);
+
+    await expect(downloadWhatsAppMedia('M', 'test-token', { fetchImpl, maxBytes: 3 })).resolves.toEqual({
+      data: Buffer.from([1, 2, 3]),
+      mimeType: 'image/png',
+    });
+  });
+});
+
 describe('isMetaMediaUrl', () => {
   it.each([
     ['https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1', true],

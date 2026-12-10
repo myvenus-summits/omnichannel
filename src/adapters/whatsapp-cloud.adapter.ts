@@ -36,6 +36,9 @@ import {
  * `whatsappProvider` 로 `MessageService` 가 고른다. Graph 호출 · 웹훅 파싱 · 서명은 Nest 에 기대지 않는
  * `src/providers/whatsapp-cloud/` 에 있고, 이 클래스는 설정을 합쳐 그것을 부르는 얇은 층이다.
  */
+/** 발송 · 다운로드에 쓰는 값. 앱 시크릿 · 검증 토큰은 앱 단위라 여기 없다(컨트롤러가 모듈 옵션에서 읽는다). */
+type SendConfig = Pick<WhatsAppCloudConfig, 'accessToken' | 'phoneNumberId' | 'messagingAccountId' | 'graphApiVersion'>;
+
 @Injectable()
 export class WhatsAppCloudAdapter implements ChannelAdapter {
   private readonly logger = new Logger(WhatsAppCloudAdapter.name);
@@ -157,7 +160,7 @@ export class WhatsAppCloudAdapter implements ChannelAdapter {
    * 발송 · 다운로드에 쓰는 값만 합친다. 채널 값이 모듈 기본값보다 우선하고, 빈 값은 덮지 않는다.
    * 앱 시크릿 · 검증 토큰은 앱 단위라 모듈 옵션 값만 쓴다(컨트롤러).
    */
-  private configOf(credentials?: AdapterCredentialsOverride): WhatsAppCloudConfig {
+  private configOf(credentials?: AdapterCredentialsOverride): SendConfig {
     const channel = credentials?.whatsappCloud ?? {};
     const pick = (key: 'accessToken' | 'phoneNumberId' | 'messagingAccountId' | 'graphApiVersion') =>
       channel[key] || this.defaults[key] || undefined;

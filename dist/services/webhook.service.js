@@ -17,7 +17,6 @@ exports.WebhookService = void 0;
 exports.isPlaceholderContactName = isPlaceholderContactName;
 exports.isAdReferral = isAdReferral;
 exports.shouldReplaceConversationReferral = shouldReplaceConversationReferral;
-exports.safeFileName = safeFileName;
 exports.isStatusRegression = isStatusRegression;
 const common_1 = require("@nestjs/common");
 const whatsapp_adapter_1 = require("../adapters/whatsapp.adapter");
@@ -94,18 +93,6 @@ function shouldReplaceConversationReferral(existingReferral, messageReferral) {
     if (!hasReferralContent(existingReferral))
         return true;
     return !isAdReferral(existingReferral) && isAdReferral(messageReferral);
-}
-/**
- * 고객이 정한 파일명 → 호스트에 넘길 값. 경로 구분자 · 제어문자를 빼고 이름만, 200자까지.
- * 호스트가 저장소 키를 이 값으로 만들어도 경로를 벗어나지 않게 한다.
- */
-function safeFileName(name) {
-    if (!name)
-        return undefined;
-    const base = name.split(/[\\/]/).pop() ?? '';
-    // eslint-disable-next-line no-control-regex
-    const cleaned = base.replace(/[\u0000-\u001f\u007f]/g, '').replace(/^\.+/, '').trim().slice(0, 200);
-    return cleaned || undefined;
 }
 const STATUS_RANK = {
     pending: 0,
@@ -553,11 +540,12 @@ let WebhookService = WebhookService_1 = class WebhookService {
             this.logger.warn(`미디어 ${ref.id} 다운로드 실패 — URL 없이 저장`);
             return { url: null, metadata: { mediaDownloadFailed: true } };
         }
+        const fileName = (0, redact_1.safeFileName)(ref.fileName);
         try {
             const result = await uploader({
                 data: downloaded.data,
                 mimeType: downloaded.mimeType,
-                ...(safeFileName(ref.fileName) ? { fileName: safeFileName(ref.fileName) } : {}),
+                ...(fileName ? { fileName } : {}),
                 contentType: message.contentType,
                 channelMessageId: message.channelMessageId,
             }, config);
