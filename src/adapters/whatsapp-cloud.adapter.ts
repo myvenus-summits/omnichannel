@@ -21,6 +21,7 @@ import {
   downloadWhatsAppMedia,
   formatGraphError,
   graphRoot,
+  isMarketingTemplate,
   parseCloudTemplateId,
   parseWhatsAppCloudWebhook,
   toCloudRecipient,
@@ -38,6 +39,9 @@ import {
  */
 /** 발송 · 다운로드에 쓰는 값. 앱 시크릿 · 검증 토큰은 앱 단위라 여기 없다(컨트롤러가 모듈 옵션에서 읽는다). */
 type SendConfig = Pick<WhatsAppCloudConfig, 'accessToken' | 'phoneNumberId' | 'messagingAccountId' | 'graphApiVersion'>;
+
+/** 발송 엔드포인트 — 번호 id 뒤의 경로. `marketing_messages` 는 마케팅 템플릿 전용(MM API). */
+type SendRoute = 'messages' | 'marketing_messages';
 
 @Injectable()
 export class WhatsAppCloudAdapter implements ChannelAdapter {
@@ -120,8 +124,17 @@ export class WhatsAppCloudAdapter implements ChannelAdapter {
       variables,
       this.envelopeOf(undefined, credentials),
     );
+    // 마케팅 템플릿은 Marketing Messages API 로(옵션을 켠 호스트만). 온보딩 전 계정은 Meta 가 Cloud API 로 돌린다.
+    const marketing = this.defaults.marketingMessages === true && isMarketingTemplate(template);
+    const route: SendRoute = marketing ? 'marketing_messages' : 'messages';
     // 변수 값(고객 이름 · 예약 시각)은 로그에 남기지 않는다 — 템플릿 이름 · 키만.
-    return this.post(payload, credentials, `template ${template.name}/${template.language}`);
+    // Meta 는 상태 웹훅에서 경로를 가르려면 메시지 id 마다 보낸 경로를 남기라고 한다 — 라벨에 싣는다.
+    return this.post(
+      marketing ? { ...payload, product_policy: 'CLOUD_API_FALLBACK' } : payload,
+      credentials,
+      `template ${template.name}/${template.language} via ${route}`,
+      route,
+    );
   }
 
   /**
@@ -187,6 +200,7 @@ export class WhatsAppCloudAdapter implements ChannelAdapter {
     payload: Record<string, unknown>,
     credentials: AdapterCredentialsOverride | undefined,
     label: string,
+    route: SendRoute = 'messages',
   ): Promise<SendMessageResult> {
     const config = this.configOf(credentials);
     if (!config.accessToken || !config.phoneNumberId) {
@@ -194,7 +208,7 @@ export class WhatsAppCloudAdapter implements ChannelAdapter {
     }
 
     const response = await callGraph<{ messages?: Array<{ id?: unknown }> }>(
-      `${graphRoot(config.graphApiVersion)}/${encodeURIComponent(config.phoneNumberId)}/messages`,
+      `${graphRoot(config.graphApiVersion)}/${encodeURIComponent(config.phoneNumberId)}/${route}`,
       { method: 'POST', accessToken: config.accessToken, body: payload },
     );
 

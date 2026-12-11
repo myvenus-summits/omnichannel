@@ -209,7 +209,12 @@ function buildCloudTemplateFromTwilioContent(content, template, variables) {
     }
     return {
         ok: true,
-        template: { name: template.name, language: template.language, components },
+        template: {
+            name: template.name,
+            language: template.language,
+            components,
+            ...(template.category ? { category: template.category } : {}),
+        },
     };
 }
 //# sourceMappingURL=template-mapping.js.map

@@ -77,6 +77,24 @@ describe('createTwilioMigratedTemplateResolver', () => {
     expect(calls[1].auth).toBe('Bearer EAAtoken');
   });
 
+  it('Meta 목록의 category 를 결과에 싣는다(어댑터가 발송 경로를 고른다) — 없으면 싣지 않는다', async () => {
+    const withCategory = { ...metaRow(), category: 'MARKETING' };
+    const resolveA = createTwilioMigratedTemplateResolver({
+      getCredentials: () => CREDS,
+      fetchImpl: okRoutes([twilioRow(SID)], [withCategory]).impl,
+      now,
+    });
+    await expect(resolveA(SID, { '1': 'Ani', '2': '11:00' }, CONTEXT)).resolves.toMatchObject({
+      name: META_NAME,
+      category: 'MARKETING',
+    });
+
+    const resolveB = createTwilioMigratedTemplateResolver({ getCredentials: () => CREDS, fetchImpl: okRoutes().impl, now });
+    const plain = await resolveB(SID, { '1': 'Ani', '2': '11:00' }, CONTEXT);
+    expect(plain).not.toBeNull();
+    expect(plain).not.toHaveProperty('category');
+  });
+
   it('두 번째부터는 캐시 — 수명이 지나면 다시 읽는다', async () => {
     const { impl, calls } = okRoutes();
     const resolve = createTwilioMigratedTemplateResolver({ getCredentials: () => CREDS, fetchImpl: impl, now, cacheTtlMs: 60_000 });

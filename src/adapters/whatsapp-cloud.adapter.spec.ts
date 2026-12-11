@@ -187,6 +187,84 @@ describe('WhatsAppCloudAdapter', () => {
     });
   });
 
+  describe('마케팅 템플릿 경로 (marketingMessages)', () => {
+    const mmOptions = {
+      whatsappCloud: { ...moduleOptions.whatsappCloud, marketingMessages: true },
+    } as OmnichannelModuleOptions;
+    const promo = { name: 'promo_desember', language: 'id', category: 'MARKETING' };
+    const sentUrl = () => String(fetchSpy.mock.calls[0][0]);
+
+    it('옵션을 켜고 카테고리가 MARKETING 이면 /marketing_messages + CLOUD_API_FALLBACK — 카테고리는 몸통에 싣지 않는다', async () => {
+      fetchSpy.mockResolvedValueOnce(okSend('wamid.MM1'));
+      const logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      const adapter = new WhatsAppCloudAdapter(mmOptions);
+
+      const result = await adapter.sendTemplate('6281200000001', promo, { '1': 'Budi' }, channel);
+
+      expect(result).toEqual({ success: true, channelMessageId: 'wamid.MM1' });
+      expect(sentUrl()).toBe('https://graph.facebook.com/v21.0/106540352242922/marketing_messages');
+      expect(sentBody()).toMatchObject({ messaging_product: 'whatsapp', type: 'template', product_policy: 'CLOUD_API_FALLBACK' });
+      expect(sentBody().template).toEqual({
+        name: 'promo_desember',
+        language: { code: 'id' },
+        components: [{ type: 'body', parameters: [{ type: 'text', text: 'Budi' }] }],
+      });
+      // Meta 권고: 메시지 id 마다 보낸 경로를 남긴다.
+      expect(JSON.stringify(logSpy.mock.calls)).toContain('via marketing_messages');
+      expect(JSON.stringify(logSpy.mock.calls)).toContain('wamid.MM1');
+    });
+
+    it('카테고리 대소문자 · 앞뒤 공백은 무시한다', async () => {
+      fetchSpy.mockResolvedValueOnce(okSend());
+      const adapter = new WhatsAppCloudAdapter(mmOptions);
+      await adapter.sendTemplate('1', { ...promo, category: ' marketing ' }, {}, channel);
+      expect(sentUrl()).toMatch(/\/marketing_messages$/);
+    });
+
+    it.each([
+      ['UTILITY', 'UTILITY'],
+      ['AUTHENTICATION', 'AUTHENTICATION'],
+      ['카테고리 모름', undefined],
+      ['빈 문자열', ''],
+    ])('옵션을 켜도 %s 는 /messages — product_policy 를 싣지 않는다', async (_label, category) => {
+      fetchSpy.mockResolvedValueOnce(okSend());
+      const adapter = new WhatsAppCloudAdapter(mmOptions);
+      await adapter.sendTemplate('1', { name: 'booking_reminder', language: 'id', category }, {}, channel);
+      expect(sentUrl()).toBe('https://graph.facebook.com/v21.0/106540352242922/messages');
+      expect(sentBody()).not.toHaveProperty('product_policy');
+    });
+
+    it('옵션이 꺼져 있으면(기본) MARKETING 도 /messages — 1.16.0 과 같다', async () => {
+      fetchSpy.mockResolvedValueOnce(okSend());
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+      await adapter.sendTemplate('1', promo, {}, channel);
+      expect(sentUrl()).toMatch(/\/messages$/);
+      expect(sentBody()).not.toHaveProperty('product_policy');
+    });
+
+    it('sendTemplateMessage(cloud:<언어>:<이름>)는 카테고리를 모르니 /messages', async () => {
+      fetchSpy.mockResolvedValueOnce(okSend());
+      const adapter = new WhatsAppCloudAdapter(mmOptions);
+      await adapter.sendTemplateMessage('1', 'cloud:id:promo_desember', {}, channel);
+      expect(sentUrl()).toMatch(/\/messages$/);
+    });
+
+    it('MM API 오류도 [코드] 메시지 로 접고 errorCode 를 싣는다(예: 131063 Cloud 마케팅 꺼짐)', async () => {
+      fetchSpy.mockResolvedValueOnce(graphError(131063, 'Marketing templates disabled for Cloud API'));
+      const adapter = new WhatsAppCloudAdapter(mmOptions);
+      const result = await adapter.sendTemplate('1', promo, { '1': 'Budi Santoso' }, channel);
+      expect(result).toMatchObject({ success: false, errorCode: 131063 });
+      expect(result.error).toContain('131063');
+      expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('Budi Santoso');
+    });
+
+    it('채널 토큰 · 번호 id 가 없으면 MM 경로도 Graph 를 부르지 않는다', async () => {
+      const adapter = new WhatsAppCloudAdapter({ whatsappCloud: { marketingMessages: true } } as OmnichannelModuleOptions);
+      await expect(adapter.sendTemplate('1', promo, {}, undefined)).resolves.toMatchObject({ success: false });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
+
   describe('수신 · 조회', () => {
     it('parseWebhookEvents 는 메시지와 상태를 모두, parseWebhookPayload 는 첫 이벤트만', () => {
       const adapter = new WhatsAppCloudAdapter(moduleOptions);

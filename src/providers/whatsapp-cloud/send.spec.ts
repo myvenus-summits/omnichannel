@@ -4,6 +4,7 @@ import {
   buildTemplatePayload,
   buildTextPayload,
   encodeCloudTemplateId,
+  isMarketingTemplate,
   parseCloudTemplateId,
   toCloudRecipient,
 } from './send';
@@ -122,6 +123,26 @@ describe('buildTemplatePayload', () => {
       name: 'hello_world',
       language: { code: 'en_US' },
     });
+  });
+
+  it('category 는 몸통에 싣지 않는다 — Graph 는 모르는 키를 거부할 수 있다', () => {
+    const payload = buildTemplatePayload('1', { name: 'promo', language: 'id', category: 'MARKETING' }, { '1': 'x' });
+    expect(JSON.stringify(payload)).not.toContain('MARKETING');
+    expect(payload.template).not.toHaveProperty('category');
+  });
+});
+
+describe('isMarketingTemplate', () => {
+  it.each([
+    ['MARKETING', true],
+    ['marketing', true],
+    [' Marketing ', true],
+    ['UTILITY', false],
+    ['AUTHENTICATION', false],
+    ['', false],
+    [undefined, false],
+  ])('%p → %p', (category, expected) => {
+    expect(isMarketingTemplate({ category })).toBe(expected);
   });
 });
 

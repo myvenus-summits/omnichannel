@@ -20,7 +20,15 @@ export interface WhatsAppCloudTemplate {
      * 않으면 Meta 는 버튼 탭 웹훅의 payload 에 버튼 문구를 넣는다(버튼 id 로 분기하는 소비처가 깨진다).
      */
     components?: WhatsAppCloudTemplateComponent[];
+    /**
+     * Meta 템플릿 카테고리(`MARKETING` · `UTILITY` · `AUTHENTICATION`). 발송 몸통에는 싣지 않는다 — 어댑터가
+     * 발송 경로를 고를 때만 본다(`whatsappCloud.marketingMessages`). resolver 가 Meta 목록에서 읽어 채운다.
+     * @since 1.17.0
+     */
+    category?: string;
 }
+/** Meta 카테고리가 마케팅인가(대소문자 무시). 모르면 false — 마케팅 전용 경로로 보내지 않는다. */
+export declare function isMarketingTemplate(template: Pick<WhatsAppCloudTemplate, 'category'>): boolean;
 /**
  * 템플릿을 문자열 하나로 넘겨야 하는 자리(`ChannelAdapter.sendTemplateMessage` · 메시지 메타데이터)를
  * 위한 표기. `cloud:<언어>:<이름>` — 이름은 소문자 · 숫자 · `_` 만 쓰고, 언어 코드는 `en_US` · `id`
