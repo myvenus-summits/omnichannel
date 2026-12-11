@@ -1,5 +1,6 @@
 import type { ApprovalStatus } from '../../interfaces/master-template.interface';
 import { toCloudApprovalStatus } from '../template-manager/cloud-status';
+import { epochSeconds, idString, objectOf, str, type EntryContext } from './webhook-values';
 
 /**
  * WhatsApp Cloud API 템플릿 웹훅 3종 → 정규화 이벤트 (AXRND-188 3차 ②).
@@ -101,11 +102,6 @@ export type TemplateHookEvent =
 
 export type TemplateParse = { event: TemplateHookEvent } | { skip: string };
 
-interface EntryContext {
-  id?: unknown;
-  time?: unknown;
-}
-
 export function parseTemplateChange(
   field: TemplateWebhookField,
   value: unknown,
@@ -206,35 +202,4 @@ function qualityEvent(base: TemplateHookEventBase, record: Record<string, unknow
       previousQuality: str(record.previous_quality_score),
     },
   };
-}
-
-// ---------------------------------------------------------------------------
-
-function str(value: unknown): string | null {
-  return typeof value === 'string' && value.trim() !== '' ? value : null;
-}
-
-function objectOf(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-/**
- * Meta id → 문자열. 숫자로 오면 안전 정수일 때만 믿는다 — 2^53 을 넘은 숫자는 `JSON.parse` 에서 이미
- * 끝자리가 바뀌어 있어 다른 템플릿을 가리킬 수 있다.
- */
-function idString(value: unknown): string | null {
-  if (typeof value === 'string') return /^\d+$/.test(value) ? value : null;
-  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value);
-  return null;
-}
-
-/** Meta 타임스탬프는 초 단위 epoch 다. */
-function epochSeconds(value: unknown): Date | null {
-  if (typeof value !== 'number' && typeof value !== 'string') return null;
-  const seconds = Number(value);
-  if (!Number.isFinite(seconds) || seconds <= 0) return null;
-  const date = new Date(seconds * 1000);
-  return Number.isNaN(date.getTime()) ? null : date;
 }

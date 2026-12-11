@@ -110,6 +110,11 @@ export declare class WebhookService {
      */
     private templateUnits;
     /**
+     * 마케팅 수신 설정 웹훅(`user_preferences`) → 호스트 `onUserPreference`(AXRND-190). 실패 · 격리는 템플릿
+     * 웹훅과 같다. 로그 라벨에 고객 번호를 싣지 않는다.
+     */
+    private userPreferenceUnits;
+    /**
      * 이벤트를 하나씩 처리한다. 하나가 실패해도 나머지는 계속하고, 끝에 첫 실패를 올린다(컨트롤러 → 500 →
      * 재전송). 실패한 이벤트가 충분히 오래됐고 `inboundQuarantine` 이 있으면 그 이벤트만 격리하고 실패로
      * 세지 않는다(3차 ③). 형제가 이미 처리됐어도 재전송은 안전하다 — 메시지 id 로 건너뛴다.

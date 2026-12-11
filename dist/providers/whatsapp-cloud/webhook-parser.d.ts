@@ -1,5 +1,7 @@
 import type { NormalizedWebhookEvent } from '../../types';
 import { type TemplateHookEvent } from './template-events';
+import { type UserPreferenceHookEvent } from './user-preference-events';
+import { toWhatsAppAddress } from './webhook-values';
 /**
  * WhatsApp Cloud API 웹훅(`object: whatsapp_business_account`) → 정규화 이벤트.
  *
@@ -29,6 +31,11 @@ export interface CloudTemplateWebhookEvent {
     event: TemplateHookEvent;
     source: unknown;
 }
+/** 마케팅 수신 설정 웹훅 이벤트와 그 고객 하나만 담은 웹훅 본문. @since 1.18.0 */
+export interface CloudUserPreferenceWebhookEvent {
+    event: UserPreferenceHookEvent;
+    source: unknown;
+}
 /** 정규화하지 못하고 건너뛴 항목. 로그용이라 고객 정보를 싣지 않는다. */
 export interface SkippedCloudItem {
     reason: string;
@@ -39,10 +46,11 @@ export interface CloudWebhookParseResult {
     events: CloudWebhookEvent[];
     /** 템플릿 상태 · 카테고리 · 품질 웹훅(`message_template_*` · `template_category_update`). @since 1.15.0 */
     templateEvents: CloudTemplateWebhookEvent[];
+    /** 마케팅 수신 설정 웹훅(`user_preferences`) — 항목(고객) 하나씩. @since 1.18.0 */
+    userPreferenceEvents: CloudUserPreferenceWebhookEvent[];
     skipped: SkippedCloudItem[];
 }
 export declare function isWhatsAppCloudPayload(payload: unknown): boolean;
-/** `wa_id` · 표시 번호 → `whatsapp:+<숫자>`. 숫자가 없으면 `null`. */
-export declare function toWhatsAppAddress(value: unknown): string | null;
+export { toWhatsAppAddress };
 export declare function parseWhatsAppCloudWebhook(payload: unknown): CloudWebhookParseResult;
 //# sourceMappingURL=webhook-parser.d.ts.map

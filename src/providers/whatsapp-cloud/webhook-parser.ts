@@ -7,6 +7,12 @@ import type {
   NormalizedWebhookEvent,
 } from '../../types';
 import { isTemplateWebhookField, parseTemplateChange, type TemplateHookEvent } from './template-events';
+import {
+  isUserPreferencesField,
+  parseUserPreferencesChange,
+  type UserPreferenceHookEvent,
+} from './user-preference-events';
+import { toWhatsAppAddress, type EntryContext } from './webhook-values';
 
 /**
  * WhatsApp Cloud API 웹훅(`object: whatsapp_business_account`) → 정규화 이벤트.
@@ -40,6 +46,12 @@ export interface CloudTemplateWebhookEvent {
   source: unknown;
 }
 
+/** 마케팅 수신 설정 웹훅 이벤트와 그 고객 하나만 담은 웹훅 본문. @since 1.18.0 */
+export interface CloudUserPreferenceWebhookEvent {
+  event: UserPreferenceHookEvent;
+  source: unknown;
+}
+
 /** 정규화하지 못하고 건너뛴 항목. 로그용이라 고객 정보를 싣지 않는다. */
 export interface SkippedCloudItem {
   reason: string;
@@ -51,6 +63,8 @@ export interface CloudWebhookParseResult {
   events: CloudWebhookEvent[];
   /** 템플릿 상태 · 카테고리 · 품질 웹훅(`message_template_*` · `template_category_update`). @since 1.15.0 */
   templateEvents: CloudTemplateWebhookEvent[];
+  /** 마케팅 수신 설정 웹훅(`user_preferences`) — 항목(고객) 하나씩. @since 1.18.0 */
+  userPreferenceEvents: CloudUserPreferenceWebhookEvent[];
   skipped: SkippedCloudItem[];
 }
 
@@ -62,15 +76,10 @@ export function isWhatsAppCloudPayload(payload: unknown): boolean {
   );
 }
 
-/** `wa_id` · 표시 번호 → `whatsapp:+<숫자>`. 숫자가 없으면 `null`. */
-export function toWhatsAppAddress(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const digits = value.replace(/\D/g, '');
-  return digits ? `whatsapp:+${digits}` : null;
-}
+export { toWhatsAppAddress };
 
 export function parseWhatsAppCloudWebhook(payload: unknown): CloudWebhookParseResult {
-  const result: CloudWebhookParseResult = { events: [], templateEvents: [], skipped: [] };
+  const result: CloudWebhookParseResult = { events: [], templateEvents: [], userPreferenceEvents: [], skipped: [] };
   if (!isWhatsAppCloudPayload(payload)) {
     result.skipped.push({ reason: 'whatsapp_business_account 가 아님' });
     return result;
@@ -86,6 +95,17 @@ export function parseWhatsAppCloudWebhook(payload: unknown): CloudWebhookParseRe
         else result.templateEvents.push({ event: parsed.event, source: singleChangePayload(entryContext, field, value) });
         continue;
       }
+      if (isUserPreferencesField(field)) {
+        for (const parsed of parseUserPreferencesChange(value, entryContext)) {
+          if ('skip' in parsed) result.skipped.push({ reason: parsed.skip, field });
+          else
+            result.userPreferenceEvents.push({
+              event: parsed.event,
+              source: singleChangePayload(entryContext, field, parsed.value),
+            });
+        }
+        continue;
+      }
       // 라우팅(standby · messaging_handovers) · 계정 웹훅은 아직 범위가 아니다.
       if (field !== 'messages') {
         result.skipped.push({ reason: '처리하지 않는 field', field: String(field) });
@@ -96,11 +116,6 @@ export function parseWhatsAppCloudWebhook(payload: unknown): CloudWebhookParseRe
     }
   }
   return result;
-}
-
-interface EntryContext {
-  id?: unknown;
-  time?: unknown;
 }
 
 /** 변경 하나만 담은 웹훅 본문(원래 요청과 같은 모양). */

@@ -28,6 +28,10 @@ export {
   type TemplateQualityHookEvent,
 } from './whatsapp-cloud/template-events';
 export {
+  USER_PREFERENCES_FIELD,
+  type UserPreferenceHookEvent,
+} from './whatsapp-cloud/user-preference-events';
+export {
   classifyWhatsAppError,
   shouldPauseBulkSend,
   type WhatsAppErrorCategory,

@@ -22,4 +22,5 @@ __exportStar(require("./media"), exports);
 __exportStar(require("./template-mapping"), exports);
 __exportStar(require("./template-resolver"), exports);
 __exportStar(require("./template-events"), exports);
+__exportStar(require("./user-preference-events"), exports);
 //# sourceMappingURL=index.js.map

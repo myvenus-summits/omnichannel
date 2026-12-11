@@ -8,6 +8,7 @@ import type { IConversation } from './conversation.interface';
 import type { IMessage } from './message.interface';
 import type { WhatsAppCloudTemplate } from '../providers/whatsapp-cloud/send';
 import type { TemplateHookEvent } from '../providers/whatsapp-cloud/template-events';
+import type { UserPreferenceHookEvent } from '../providers/whatsapp-cloud/user-preference-events';
 import type { InboundQuarantineOptions } from './inbound-quarantine.interface';
 import type { IArchivedConversationRepository } from '../services/archive.service';
 import type { IMasterTemplateRepository, ITemplateDeploymentRepository } from './master-template.interface';
@@ -307,6 +308,19 @@ export interface OmnichannelModuleOptions {
      * @since 1.15.0
      */
     onTemplateEvent?: (event: TemplateHookEvent) => Promise<void> | void;
+    /**
+     * WhatsApp Cloud API 마케팅 수신 설정 웹훅 훅(AXRND-190) — 고객이 WhatsApp 에서 우리 비즈니스의 마케팅
+     * 메시지를 끄거나(`stop`) 다시 켤 때(`resume`). 앱 웹훅 구독에 `user_preferences` field 를 켜야 온다.
+     *
+     * - Meta 는 끈 고객에게 마케팅 템플릿을 보내지 않는다(상태 웹훅 `failed` · 131050). 호스트의 수신거부 기록 ·
+     *   발송 대상 제외를 맞추는 자리다.
+     * - **실패하면** 웹훅이 500 으로 끝나 Meta 가 같은 요청을 다시 보낸다 — 멱등이어야 한다. 늦거나 순서가 바뀌어
+     *   올 수 있으므로 최신 선택은 `occurredAt` 으로 가린다(나중에 온 옛 `stop` 이 새 `resume` 을 덮지 않게).
+     * - 고객 번호(`contactIdentifier`)가 없는 이벤트도 온다(사용자 이름만 쓰는 고객).
+     * - 등록하지 않으면 경고 로그만 남기고 200 이다.
+     * @since 1.18.0
+     */
+    onUserPreference?: (event: UserPreferenceHookEvent) => Promise<void> | void;
     /**
      * 수신 영구 실패 격리(AXRND-188 3차 ③) — WhatsApp Cloud API · Instagram 웹훅.
      *

@@ -6,4 +6,5 @@ export * from './media';
 export * from './template-mapping';
 export * from './template-resolver';
 export * from './template-events';
+export * from './user-preference-events';
 //# sourceMappingURL=index.d.ts.map

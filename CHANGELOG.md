@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.18.0] - 2026-12-11
+
+### Added
+
+- `onUserPreference(event)` — WhatsApp Cloud API 마케팅 수신 설정 웹훅(`user_preferences`)을 받는다. 고객이 WhatsApp 에서 마케팅 메시지를 끄면 `preference: 'stop'`, 다시 켜면 `'resume'`. 앱 웹훅 구독에 `user_preferences` field 를 켜야 온다. (AXRND-190)
+  - 고객은 수신 메시지와 같은 `whatsapp:+<숫자>`(`contactIdentifier`). 사용자 이름만 쓰는 고객은 null 이고 `userId` 만 온다.
+  - 실패는 템플릿 웹훅과 같다 — 500 → 재전송, 오래되면 `inboundQuarantine` 이 `kind: 'user_preference'` 로 격리. 로그 라벨에 고객 번호를 싣지 않는다.
+- 루트 export `USER_PREFERENCES_FIELD` · `UserPreferenceHookEvent`. 내부 파서 결과 `userPreferenceEvents`.
+
+### 소비처가 알아야 할 것
+
+- 훅을 등록하지 않으면 1.17.0 과 같다(구독했다면 경고 로그 + 200).
+- 웹훅은 늦거나 순서가 바뀌어 온다 — 최신 선택은 `occurredAt` 으로 가린다.
+
 ## [1.17.0] - 2026-12-11
 
 ### Added
