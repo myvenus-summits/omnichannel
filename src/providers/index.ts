@@ -21,6 +21,13 @@ export {
   type CloudTemplateBuildResult,
 } from './whatsapp-cloud/template-mapping';
 export {
+  TEMPLATE_WEBHOOK_FIELDS,
+  type TemplateHookEvent,
+  type TemplateStatusHookEvent,
+  type TemplateCategoryHookEvent,
+  type TemplateQualityHookEvent,
+} from './whatsapp-cloud/template-events';
+export {
   classifyWhatsAppError,
   shouldPauseBulkSend,
   type WhatsAppErrorCategory,

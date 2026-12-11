@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.15.0] - 2026-12-11
+
+### Added
+
+- 템플릿 웹훅 훅 `onTemplateEvent(event)` — WhatsApp Cloud API 의 템플릿 상태(`message_template_status_update`) · 카테고리(`template_category_update`) · 품질(`message_template_quality_update`) 웹훅을 `TemplateHookEvent`(`type: 'status' | 'category' | 'quality'`)로 받는다. 템플릿 상태 폴링을 웹훅으로 바꾸는 자리다. 같은 콜백 `/webhooks/whatsapp-cloud` 로 오고, 서명은 기존대로 패키지가 검증한다. (AXRND-188)
+  - 상태는 `createTemplateManager` 와 같은 어휘(`approved` · `pending` · `rejected` · `paused` · `disabled` · `deleted`)로 접고 원문은 `providerStatus` 에 둔다. 상태가 아니라 사건인 값(`FLAGGED` · `REINSTATED` · `LOCKED` · `LIMIT_EXCEEDED` · `ARCHIVED` · `UNARCHIVED`)과 모르는 값은 `unknown` 이다.
+  - 카테고리는 Meta 가 두 번 보낸다: 재분류 예고(`phase: 'impending'` — 지금 값 `category`, 바뀔 값 `upcomingCategory` · `upcomingAt`)와 확정(`phase: 'changed'` — `previousCategory` → `category`). Meta 원문은 예고 때 지금 값을 `new_category`, 바뀔 값을 `correct_category` 에 싣는다 — 이름이 반대로 읽혀서 풀어 둔다.
+  - `messagingAccountId`(`entry[].id`)를 싣는다. 앱에 구독된 모든 메시징 계정의 이벤트가 같은 URL 로 오므로 호스트는 이 값으로 병원을 정한다.
+  - `templateId` 는 문자열. Meta 는 JSON 숫자로 보내므로 안전 정수(2^53)를 넘으면 `null`(경고 로그) — 자릿수가 깨진 id 로 다른 템플릿을 가리키지 않는다.
+  - 훅이 실패하면 웹훅을 500 으로 끝내 Meta 재전송을 탄다(같은 요청의 메시지는 메시지 id 로 건너뛴다). 훅이 없으면 경고 로그만 남기고 200.
+- `TEMPLATE_WEBHOOK_FIELDS` · `TemplateHookEvent` · `TemplateStatusHookEvent` · `TemplateCategoryHookEvent` · `TemplateQualityHookEvent` export.
+
+### Changed
+
+- Cloud 템플릿 상태 → 패키지 어휘 표를 `createTemplateManager` 와 템플릿 웹훅이 같이 쓴다(동작 변화 없음).
+
+### 소비처가 알아야 할 것
+
+- 훅을 등록하지 않고 앱 구독에도 템플릿 field 를 켜지 않으면 동작은 1.14.0 과 같다.
+- 모양은 Meta 웹훅 참조 문서(12-11 원문)의 예시를 따랐다. 실수신 payload 대조는 호스트 연결(AXRND-190) 때 한다.
+- 웹훅은 늦거나 순서가 바뀌어 올 수 있다(문서). 지금 상태로 판단해야 하는 일은 `getReviewStatus` 로 다시 읽는다.
+
 ## [1.14.0] - 2026-12-10
 
 ### Added

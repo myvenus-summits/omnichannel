@@ -235,7 +235,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
         if (!this.whatsappCloudAdapter) {
             throw new Error('WhatsAppCloudAdapter 가 등록되지 않았다');
         }
-        const { events, skipped } = this.whatsappCloudAdapter.parseWebhookEvents(payload);
+        const { events, templateEvents, skipped } = this.whatsappCloudAdapter.parseWebhookEvents(payload);
         if (skipped.length > 0) {
             const counts = new Map();
             for (const item of skipped) {
@@ -246,6 +246,35 @@ let WebhookService = WebhookService_1 = class WebhookService {
         }
         for (const { event } of events) {
             await this.processEvent(event, 'whatsapp', undefined, 'meta_cloud');
+        }
+        await this.handleTemplateEvents(templateEvents);
+    }
+    /**
+     * 템플릿 상태 · 카테고리 · 품질 웹훅 → 호스트 `onTemplateEvent`(AXRND-188 3차 ②).
+     *
+     * 실패는 삼키지 않고 올린다 — 컨트롤러가 500 을 주고 Meta 가 요청 전체를 다시 보낸다. 같은 요청의 메시지는
+     * 이미 저장돼 있어 메시지 id 로 건너뛰므로, 다시 와도 훅만 한 번 더 불린다(호스트는 멱등).
+     */
+    async handleTemplateEvents(templateEvents) {
+        if (templateEvents.length === 0)
+            return;
+        const hook = this.options?.onTemplateEvent;
+        if (!hook) {
+            this.logger.warn(`템플릿 웹훅 ${templateEvents.length}건을 받았지만 onTemplateEvent 가 없다 — 건너뛴다(앱 구독에서 템플릿 field 를 빼거나 훅을 등록한다)`);
+            return;
+        }
+        for (const event of templateEvents) {
+            const label = `${event.type} ${event.templateName}/${event.language || '?'} (account ${event.messagingAccountId})`;
+            if (event.templateId === null) {
+                this.logger.warn(`템플릿 웹훅 ${label}: 템플릿 id 를 믿을 수 없어 이름 · 언어로만 넘긴다`);
+            }
+            try {
+                await hook(event);
+            }
+            catch (error) {
+                this.logger.error(`Template hook failed for ${label} — 실패 응답으로 재전송을 기다린다: ${errorText(error)}`);
+                throw error;
+            }
         }
     }
     async handleMetaWebhook(payload) {

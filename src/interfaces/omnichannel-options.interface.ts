@@ -21,6 +21,7 @@ import type { WhatsAppErrorCategory } from '../providers/whatsapp-error-codes';
 import type { IConversation } from './conversation.interface';
 import type { IMessage } from './message.interface';
 import type { WhatsAppCloudTemplate } from '../providers/whatsapp-cloud/send';
+import type { TemplateHookEvent } from '../providers/whatsapp-cloud/template-events';
 import type { IArchivedConversationRepository } from '../services/archive.service';
 import type {
   IMasterTemplateRepository,
@@ -339,6 +340,23 @@ export interface OmnichannelModuleOptions {
    * 상태 콜백은 발송량의 몇 배로 오므로, 필요 없는 상태는 맨 앞에서 거른다.
    */
   onMessageStatus?: (event: MessageStatusHookEvent) => Promise<void> | void;
+
+  /**
+   * WhatsApp Cloud API 템플릿 웹훅 훅(AXRND-188) — 심사 결과 · 정지 · 비활성 · 삭제(`type: 'status'`),
+   * Meta 의 카테고리 재분류 예고 · 확정(`'category'`), 품질 점수 변화(`'quality'`)를 같은 콜백으로 받는다.
+   * 템플릿 상태를 폴링하던 배치를 줄이는 자리다. 앱 웹훅 구독에 `message_template_status_update` ·
+   * `template_category_update` · `message_template_quality_update` field 를 켜야 온다.
+   *
+   * - **병원은 `messagingAccountId` 로 정한다.** 앱에 구독된 모든 메시징 계정(파트너 공유 포함)의 이벤트가
+   *   같은 URL 로 온다. 이름만으로 찾으면 다른 병원의 같은 이름 템플릿을 고친다.
+   * - **실패하면** 웹훅이 500 으로 끝나 Meta 가 같은 요청을 다시 보낸다(최대 7일) — 멱등이어야 한다.
+   * - 웹훅은 늦거나 순서가 바뀌어 올 수 있다. 지금 상태로 판단해야 하는 일(발송 막기 · 다시 열기)은
+   *   `createTemplateManager(...).getReviewStatus` 로 다시 읽는다. 상태가 아닌 사건(`FLAGGED` · `REINSTATED` …)은
+   *   `status: 'unknown'` 으로 온다.
+   * - 등록하지 않으면 템플릿 웹훅은 경고 로그만 남기고 200 이다.
+   * @since 1.15.0
+   */
+  onTemplateEvent?: (event: TemplateHookEvent) => Promise<void> | void;
 
   /**
    * 수신 미디어 URL을 변환하는 훅 (예: Twilio URL → S3 업로드)

@@ -86,6 +86,13 @@ export declare class WebhookService {
      * 전체를 다시 보낸다(최대 7일). 이미 저장된 메시지는 메시지 id 로 건너뛰므로 다시 받아도 안전하다.
      */
     handleWhatsAppCloudWebhook(payload: unknown): Promise<void>;
+    /**
+     * 템플릿 상태 · 카테고리 · 품질 웹훅 → 호스트 `onTemplateEvent`(AXRND-188 3차 ②).
+     *
+     * 실패는 삼키지 않고 올린다 — 컨트롤러가 500 을 주고 Meta 가 요청 전체를 다시 보낸다. 같은 요청의 메시지는
+     * 이미 저장돼 있어 메시지 id 로 건너뛰므로, 다시 와도 훅만 한 번 더 불린다(호스트는 멱등).
+     */
+    private handleTemplateEvents;
     handleMetaWebhook(payload: unknown): Promise<void>;
     handleInstagramWebhook(payload: InstagramWebhookDto): Promise<void>;
     verifyMetaWebhook(verifyToken: string, challenge: string): string | null;

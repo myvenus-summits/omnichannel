@@ -6,6 +6,7 @@ import type {
   NormalizedMessage,
   NormalizedWebhookEvent,
 } from '../../types';
+import { isTemplateWebhookField, parseTemplateChange, type TemplateHookEvent } from './template-events';
 
 /**
  * WhatsApp Cloud API 웹훅(`object: whatsapp_business_account`) → 정규화 이벤트.
@@ -35,6 +36,8 @@ export interface SkippedCloudItem {
 
 export interface CloudWebhookParseResult {
   events: CloudWebhookEvent[];
+  /** 템플릿 상태 · 카테고리 · 품질 웹훅(`message_template_*` · `template_category_update`). @since 1.15.0 */
+  templateEvents: TemplateHookEvent[];
   skipped: SkippedCloudItem[];
 }
 
@@ -54,7 +57,7 @@ export function toWhatsAppAddress(value: unknown): string | null {
 }
 
 export function parseWhatsAppCloudWebhook(payload: unknown): CloudWebhookParseResult {
-  const result: CloudWebhookParseResult = { events: [], skipped: [] };
+  const result: CloudWebhookParseResult = { events: [], templateEvents: [], skipped: [] };
   if (!isWhatsAppCloudPayload(payload)) {
     result.skipped.push({ reason: 'whatsapp_business_account 가 아님' });
     return result;
@@ -63,7 +66,13 @@ export function parseWhatsAppCloudWebhook(payload: unknown): CloudWebhookParseRe
   for (const entry of arrayOf((payload as { entry?: unknown }).entry)) {
     for (const change of arrayOf((entry as { changes?: unknown }).changes)) {
       const { field, value } = (change ?? {}) as { field?: unknown; value?: unknown };
-      // 라우팅(standby · messaging_handovers) · 템플릿 · 계정 웹훅은 이번 범위가 아니다(AXRND-188 첫 PR).
+      if (isTemplateWebhookField(field)) {
+        const parsed = parseTemplateChange(field, value, (entry ?? {}) as { id?: unknown; time?: unknown });
+        if ('skip' in parsed) result.skipped.push({ reason: parsed.skip, field });
+        else result.templateEvents.push(parsed.event);
+        continue;
+      }
+      // 라우팅(standby · messaging_handovers) · 계정 웹훅은 아직 범위가 아니다.
       if (field !== 'messages') {
         result.skipped.push({ reason: '처리하지 않는 field', field: String(field) });
         continue;
