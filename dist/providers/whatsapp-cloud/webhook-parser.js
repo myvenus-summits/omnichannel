@@ -1,23 +1,19 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.toWhatsAppAddress = void 0;
 exports.isWhatsAppCloudPayload = isWhatsAppCloudPayload;
-exports.toWhatsAppAddress = toWhatsAppAddress;
 exports.parseWhatsAppCloudWebhook = parseWhatsAppCloudWebhook;
 const template_events_1 = require("./template-events");
+const user_preference_events_1 = require("./user-preference-events");
+const webhook_values_1 = require("./webhook-values");
+Object.defineProperty(exports, "toWhatsAppAddress", { enumerable: true, get: function () { return webhook_values_1.toWhatsAppAddress; } });
 function isWhatsAppCloudPayload(payload) {
     return (typeof payload === 'object' &&
         payload !== null &&
         payload.object === 'whatsapp_business_account');
 }
-/** `wa_id` · 표시 번호 → `whatsapp:+<숫자>`. 숫자가 없으면 `null`. */
-function toWhatsAppAddress(value) {
-    if (typeof value !== 'string')
-        return null;
-    const digits = value.replace(/\D/g, '');
-    return digits ? `whatsapp:+${digits}` : null;
-}
 function parseWhatsAppCloudWebhook(payload) {
-    const result = { events: [], templateEvents: [], skipped: [] };
+    const result = { events: [], templateEvents: [], userPreferenceEvents: [], skipped: [] };
     if (!isWhatsAppCloudPayload(payload)) {
         result.skipped.push({ reason: 'whatsapp_business_account 가 아님' });
         return result;
@@ -32,6 +28,18 @@ function parseWhatsAppCloudWebhook(payload) {
                     result.skipped.push({ reason: parsed.skip, field });
                 else
                     result.templateEvents.push({ event: parsed.event, source: singleChangePayload(entryContext, field, value) });
+                continue;
+            }
+            if ((0, user_preference_events_1.isUserPreferencesField)(field)) {
+                for (const parsed of (0, user_preference_events_1.parseUserPreferencesChange)(value, entryContext)) {
+                    if ('skip' in parsed)
+                        result.skipped.push({ reason: parsed.skip, field });
+                    else
+                        result.userPreferenceEvents.push({
+                            event: parsed.event,
+                            source: singleChangePayload(entryContext, field, parsed.value),
+                        });
+                }
                 continue;
             }
             // 라우팅(standby · messaging_handovers) · 계정 웹훅은 아직 범위가 아니다.
@@ -61,7 +69,7 @@ function singleChangePayload(entry, field, value) {
 }
 function parseMessagesValue(value, entry, result) {
     const phoneNumberId = typeof value.metadata?.phone_number_id === 'string' ? value.metadata.phone_number_id : null;
-    const businessAddress = toWhatsAppAddress(value.metadata?.display_phone_number);
+    const businessAddress = (0, webhook_values_1.toWhatsAppAddress)(value.metadata?.display_phone_number);
     const names = contactNamesOf(value.contacts);
     // 이벤트 하나만 담은 본문의 공통 부분 — 메시지 · 상태 배열과 고객 이름 목록은 이벤트마다 다시 넣는다.
     const { messages: _messages, statuses: _statuses, contacts: _contacts, ...shared } = value;
@@ -106,7 +114,7 @@ function parseInbound(raw, businessAddress, phoneNumberId, names) {
         return { skip: { reason: '메시지 id 없음', messageType } };
     // 사용자 이름(BSUID)만 있는 고객은 `from`(전화번호) 없이 올 수 있다. 필드 이름 · 모양은 아직 우리
     // 번호에서 관측되지 않았다 — 추측해 저장하지 않고 건너뛰어 로그로 모양을 먼저 본다.
-    const contact = toWhatsAppAddress(record.from);
+    const contact = (0, webhook_values_1.toWhatsAppAddress)(record.from);
     if (!contact)
         return { skip: { reason: 'from(전화번호) 없음 — BSUID 전용 고객일 수 있음', messageType } };
     const timestamp = epochSecondsToDate(record.timestamp) ?? new Date();
@@ -308,16 +316,16 @@ function referralOf(raw) {
  */
 /** 메시지를 보낸 고객의 `contacts[]` 항목(`wa_id` 로 짝짓는다). 없으면 null. */
 function contactOf(contacts, from) {
-    const address = toWhatsAppAddress(from);
+    const address = (0, webhook_values_1.toWhatsAppAddress)(from);
     if (!address)
         return null;
-    return arrayOf(contacts).find((c) => toWhatsAppAddress(c?.wa_id) === address) ?? null;
+    return arrayOf(contacts).find((c) => (0, webhook_values_1.toWhatsAppAddress)(c?.wa_id) === address) ?? null;
 }
 function contactNamesOf(contacts) {
     const names = new Map();
     for (const contact of arrayOf(contacts)) {
         const { wa_id: waId, profile } = (contact ?? {});
-        const address = toWhatsAppAddress(waId);
+        const address = (0, webhook_values_1.toWhatsAppAddress)(waId);
         const name = profile?.name;
         if (address && typeof name === 'string' && name.trim() !== '' && !names.has(address)) {
             names.set(address, name);
@@ -334,7 +342,7 @@ function parseStatus(raw) {
     if (!id || !status)
         return null;
     const error = firstError(record.errors);
-    const recipient = toWhatsAppAddress(record.recipient_id) ?? '';
+    const recipient = (0, webhook_values_1.toWhatsAppAddress)(record.recipient_id) ?? '';
     return {
         type: 'status_update',
         channelConversationId: recipient,

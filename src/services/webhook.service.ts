@@ -25,7 +25,10 @@ import type { InstagramWebhookDto } from '../dto/instagram-webhook.dto';
 import { isUniqueViolation } from './unique-violation';
 import { maskIdentifier, redactDigits, safeFileName } from '../utils/redact';
 import { classifyWhatsAppError } from '../providers/whatsapp-error-codes';
-import type { CloudTemplateWebhookEvent } from '../providers/whatsapp-cloud/webhook-parser';
+import type {
+  CloudTemplateWebhookEvent,
+  CloudUserPreferenceWebhookEvent,
+} from '../providers/whatsapp-cloud/webhook-parser';
 import type { InboundQuarantineSource, QuarantinedInboundEvent } from '../interfaces/inbound-quarantine.interface';
 
 /**
@@ -311,7 +314,8 @@ export class WebhookService {
     if (!this.whatsappCloudAdapter) {
       throw new Error('WhatsAppCloudAdapter 가 등록되지 않았다');
     }
-    const { events, templateEvents, skipped } = this.whatsappCloudAdapter.parseWebhookEvents(payload);
+    const { events, templateEvents, userPreferenceEvents, skipped } =
+      this.whatsappCloudAdapter.parseWebhookEvents(payload);
 
     if (skipped.length > 0) {
       const counts = new Map<string, number>();
@@ -333,6 +337,7 @@ export class WebhookService {
       run: () => this.processEvent(event, 'whatsapp', undefined, 'meta_cloud'),
     }));
     units.push(...this.templateUnits(templateEvents));
+    units.push(...this.userPreferenceUnits(userPreferenceEvents));
 
     await this.runIsolated('whatsapp_cloud', units, quarantine);
   }
@@ -368,6 +373,31 @@ export class WebhookService {
         },
       };
     });
+  }
+
+  /**
+   * 마케팅 수신 설정 웹훅(`user_preferences`) → 호스트 `onUserPreference`(AXRND-190). 실패 · 격리는 템플릿
+   * 웹훅과 같다. 로그 라벨에 고객 번호를 싣지 않는다.
+   */
+  private userPreferenceUnits(userPreferenceEvents: CloudUserPreferenceWebhookEvent[]): InboundUnit[] {
+    if (userPreferenceEvents.length === 0) return [];
+    const hook = this.options?.onUserPreference;
+    if (!hook) {
+      this.logger.warn(
+        `마케팅 수신 설정 웹훅 ${userPreferenceEvents.length}건을 받았지만 onUserPreference 가 없다 — 건너뛴다(앱 구독에서 user_preferences 를 빼거나 훅을 등록한다)`,
+      );
+      return [];
+    }
+    return userPreferenceEvents.map(({ event, source }) => ({
+      kind: 'user_preference',
+      externalId: null,
+      label: `user_preference ${event.preference} (account ${event.messagingAccountId})`,
+      occurredAt: event.occurredAt,
+      source,
+      run: async () => {
+        await hook(event);
+      },
+    }));
   }
 
   /**

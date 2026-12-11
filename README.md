@@ -1146,6 +1146,7 @@ const token = await whatsAppAdapter.generateAccessToken('user-identity');
    Twilio 에서 옮겨 온 템플릿이면 아래 「템플릿 대응」의 `createTwilioMigratedTemplateResolver` 를 넘긴다.
 8. Meta 앱 웹훅 콜백을 `https://<호스트>/webhooks/whatsapp-cloud` 로 등록하고 `messages` field 를 구독한다.
    템플릿 상태를 웹훅으로 받으려면 템플릿 field 3개도 구독하고 `onTemplateEvent` 를 등록한다(아래 「템플릿 웹훅 훅」).
+   고객의 마케팅 수신 중지 · 재개를 받으려면 `user_preferences` field 도 구독하고 `onUserPreference` 를 등록한다(아래 「마케팅 수신 설정 훅」).
 
 #### 병행 기간 중복 막기
 
@@ -1257,6 +1258,29 @@ OmnichannelModule.forRootAsync({
   이고(경고 로그) 이름 + 언어로 찾는다.
 - 훅을 등록하지 않으면 템플릿 웹훅은 경고 로그만 남기고 200 이다.
 - 모양은 Meta 웹훅 참조 문서(12-11)를 따랐다. 실수신 payload 는 호스트 연결(AXRND-190) 때 대조한다.
+
+#### 마케팅 수신 설정 훅
+
+`@since 1.18.0` (AXRND-190). 고객이 WhatsApp 에서 우리 비즈니스의 마케팅 메시지를 끄거나(`stop`) 다시 켤 때(`resume`)
+Meta 가 `user_preferences` 웹훅을 보낸다. `onUserPreference(event)` 로 받는다(같은 콜백 `/webhooks/whatsapp-cloud`,
+앱 웹훅 구독에 `user_preferences` field 를 켜야 온다).
+
+| 칸 | 값 |
+|---|---|
+| `messagingAccountId` · `phoneNumberId` · `businessAddress` | 메시징 계정 id(`entry[].id`) · 우리 번호 id · `whatsapp:+<숫자>` |
+| `contactIdentifier` | 고객 `whatsapp:+<숫자>`(수신 메시지와 같은 모양). 사용자 이름만 쓰는 고객은 `null` — 그때 `userId`(비즈니스 범위 사용자 id) |
+| `preference` · `providerValue` | `stop` · `resume`(문서에 없는 값은 `unknown`) · Meta 원래 값 |
+| `category` | 문서상 `marketing_messages` 하나 |
+| `occurredAt` | 고객이 바꾼 시각(항목 `timestamp`, 없으면 `entry[].time`) |
+
+- Meta 는 끈 고객에게 마케팅 템플릿을 보내지 않는다 — 요청은 받고 상태 웹훅 `failed` · 131050 으로 돌려준다. 이 훅은 호스트의
+  수신거부 기록 · 발송 대상 제외를 Meta 와 맞추는 자리다.
+- **실패하면** 웹훅이 500 으로 끝나 같은 요청이 다시 온다 — 멱등이어야 한다. **순서를 믿지 않는다** — 재전송된 옛 `stop` 이
+  새 `resume` 뒤에 올 수 있으니 `occurredAt` 으로 최신 선택을 가린다. 오래된 실패는 `inboundQuarantine` 이 있으면
+  `kind: 'user_preference'`(`externalId` 없음)로 격리된다.
+- 항목이 여럿이면 고객 하나씩 부른다. 로그에는 고객 번호를 싣지 않는다.
+- 관심 있음 · 관심 없음 피드백은 이 웹훅을 부르지 않는다. 훅을 등록하지 않으면 경고 로그만 남기고 200 이다.
+- 모양은 Meta 웹훅 참조 문서 `user_preferences`(12-11)를 따랐다. 실수신 payload 는 아직 없다.
 
 #### 오류 분류
 

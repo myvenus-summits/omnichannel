@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.TemplateInputError = exports.TemplateProviderError = exports.TemplateCredentialError = exports.TemplateManagerError = exports.WhatsAppCloudTemplateManager = exports.TwilioTemplateManager = exports.toMetaTemplateName = exports.createTemplateManager = exports.shouldPauseBulkSend = exports.classifyWhatsAppError = exports.TEMPLATE_WEBHOOK_FIELDS = exports.findCloudTemplateForContent = exports.buildCloudTemplateFromTwilioContent = exports.createTwilioMigratedTemplateResolver = exports.parseCloudTemplateId = exports.encodeCloudTemplateId = void 0;
+exports.TemplateInputError = exports.TemplateProviderError = exports.TemplateCredentialError = exports.TemplateManagerError = exports.WhatsAppCloudTemplateManager = exports.TwilioTemplateManager = exports.toMetaTemplateName = exports.createTemplateManager = exports.shouldPauseBulkSend = exports.classifyWhatsAppError = exports.USER_PREFERENCES_FIELD = exports.TEMPLATE_WEBHOOK_FIELDS = exports.findCloudTemplateForContent = exports.buildCloudTemplateFromTwilioContent = exports.createTwilioMigratedTemplateResolver = exports.parseCloudTemplateId = exports.encodeCloudTemplateId = void 0;
 // 패키지 루트로는 소비처가 쓰는 것만 내보낸다. Graph 호출 · 파서 · 발송 몸통은 내부 구현이다.
 var send_1 = require("./whatsapp-cloud/send");
 Object.defineProperty(exports, "encodeCloudTemplateId", { enumerable: true, get: function () { return send_1.encodeCloudTemplateId; } });
@@ -12,6 +12,8 @@ Object.defineProperty(exports, "buildCloudTemplateFromTwilioContent", { enumerab
 Object.defineProperty(exports, "findCloudTemplateForContent", { enumerable: true, get: function () { return template_mapping_1.findCloudTemplateForContent; } });
 var template_events_1 = require("./whatsapp-cloud/template-events");
 Object.defineProperty(exports, "TEMPLATE_WEBHOOK_FIELDS", { enumerable: true, get: function () { return template_events_1.TEMPLATE_WEBHOOK_FIELDS; } });
+var user_preference_events_1 = require("./whatsapp-cloud/user-preference-events");
+Object.defineProperty(exports, "USER_PREFERENCES_FIELD", { enumerable: true, get: function () { return user_preference_events_1.USER_PREFERENCES_FIELD; } });
 var whatsapp_error_codes_1 = require("./whatsapp-error-codes");
 Object.defineProperty(exports, "classifyWhatsAppError", { enumerable: true, get: function () { return whatsapp_error_codes_1.classifyWhatsAppError; } });
 Object.defineProperty(exports, "shouldPauseBulkSend", { enumerable: true, get: function () { return whatsapp_error_codes_1.shouldPauseBulkSend; } });

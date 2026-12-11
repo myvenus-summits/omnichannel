@@ -4,6 +4,7 @@ exports.TEMPLATE_WEBHOOK_FIELDS = void 0;
 exports.isTemplateWebhookField = isTemplateWebhookField;
 exports.parseTemplateChange = parseTemplateChange;
 const cloud_status_1 = require("../template-manager/cloud-status");
+const webhook_values_1 = require("./webhook-values");
 /**
  * WhatsApp Cloud API 템플릿 웹훅 3종 → 정규화 이벤트 (AXRND-188 3차 ②).
  *
@@ -28,22 +29,22 @@ function isTemplateWebhookField(field) {
     return exports.TEMPLATE_WEBHOOK_FIELDS.includes(field);
 }
 function parseTemplateChange(field, value, entry) {
-    const messagingAccountId = idString(entry.id);
+    const messagingAccountId = (0, webhook_values_1.idString)(entry.id);
     if (!messagingAccountId)
         return { skip: '메시징 계정 id(entry.id) 없음' };
     if (typeof value !== 'object' || value === null)
         return { skip: 'value 가 객체가 아님' };
     const record = value;
-    const templateName = str(record.message_template_name);
+    const templateName = (0, webhook_values_1.str)(record.message_template_name);
     if (!templateName)
         return { skip: '템플릿 이름 없음' };
     const base = {
         provider: 'meta_cloud',
         messagingAccountId,
-        templateId: idString(record.message_template_id),
+        templateId: (0, webhook_values_1.idString)(record.message_template_id),
         templateName,
-        language: str(record.message_template_language) ?? '',
-        occurredAt: epochSeconds(entry.time),
+        language: (0, webhook_values_1.str)(record.message_template_language) ?? '',
+        occurredAt: (0, webhook_values_1.epochSeconds)(entry.time),
     };
     switch (field) {
         case 'message_template_status_update':
@@ -55,13 +56,13 @@ function parseTemplateChange(field, value, entry) {
     }
 }
 function statusEvent(base, record) {
-    const providerStatus = str(record.event);
+    const providerStatus = (0, webhook_values_1.str)(record.event);
     if (!providerStatus)
         return { skip: '상태(event) 없음' };
-    const reason = str(record.reason);
-    const rejection = objectOf(record.rejection_info);
-    const disable = objectOf(record.disable_info);
-    const other = objectOf(record.other_info);
+    const reason = (0, webhook_values_1.str)(record.reason);
+    const rejection = (0, webhook_values_1.objectOf)(record.rejection_info);
+    const disable = (0, webhook_values_1.objectOf)(record.disable_info);
+    const other = (0, webhook_values_1.objectOf)(record.other_info);
     return {
         event: {
             ...base,
@@ -69,20 +70,20 @@ function statusEvent(base, record) {
             status: (0, cloud_status_1.toCloudApprovalStatus)(providerStatus),
             providerStatus,
             reason: reason && reason.toUpperCase() !== 'NONE' ? reason : null,
-            category: str(record.message_template_category),
+            category: (0, webhook_values_1.str)(record.message_template_category),
             rejection: rejection
-                ? { reason: str(rejection.reason), recommendation: str(rejection.recommendation) }
+                ? { reason: (0, webhook_values_1.str)(rejection.reason), recommendation: (0, webhook_values_1.str)(rejection.recommendation) }
                 : null,
-            disabledAt: disable ? epochSeconds(disable.disable_date) : null,
-            otherInfo: other ? { title: str(other.title), description: str(other.description) } : null,
+            disabledAt: disable ? (0, webhook_values_1.epochSeconds)(disable.disable_date) : null,
+            otherInfo: other ? { title: (0, webhook_values_1.str)(other.title), description: (0, webhook_values_1.str)(other.description) } : null,
         },
     };
 }
 function categoryEvent(base, record) {
-    const category = str(record.new_category);
+    const category = (0, webhook_values_1.str)(record.new_category);
     if (!category)
         return { skip: '카테고리(new_category) 없음' };
-    const upcoming = str(record.correct_category);
+    const upcoming = (0, webhook_values_1.str)(record.correct_category);
     if (upcoming) {
         return {
             event: {
@@ -92,7 +93,7 @@ function categoryEvent(base, record) {
                 category,
                 previousCategory: null,
                 upcomingCategory: upcoming,
-                upcomingAt: epochSeconds(record.category_update_timestamp),
+                upcomingAt: (0, webhook_values_1.epochSeconds)(record.category_update_timestamp),
             },
         };
     }
@@ -102,14 +103,14 @@ function categoryEvent(base, record) {
             type: 'category',
             phase: 'changed',
             category,
-            previousCategory: str(record.previous_category),
+            previousCategory: (0, webhook_values_1.str)(record.previous_category),
             upcomingCategory: null,
             upcomingAt: null,
         },
     };
 }
 function qualityEvent(base, record) {
-    const quality = str(record.new_quality_score);
+    const quality = (0, webhook_values_1.str)(record.new_quality_score);
     if (!quality)
         return { skip: '품질 점수(new_quality_score) 없음' };
     return {
@@ -117,38 +118,8 @@ function qualityEvent(base, record) {
             ...base,
             type: 'quality',
             quality,
-            previousQuality: str(record.previous_quality_score),
+            previousQuality: (0, webhook_values_1.str)(record.previous_quality_score),
         },
     };
-}
-// ---------------------------------------------------------------------------
-function str(value) {
-    return typeof value === 'string' && value.trim() !== '' ? value : null;
-}
-function objectOf(value) {
-    return typeof value === 'object' && value !== null && !Array.isArray(value)
-        ? value
-        : null;
-}
-/**
- * Meta id → 문자열. 숫자로 오면 안전 정수일 때만 믿는다 — 2^53 을 넘은 숫자는 `JSON.parse` 에서 이미
- * 끝자리가 바뀌어 있어 다른 템플릿을 가리킬 수 있다.
- */
-function idString(value) {
-    if (typeof value === 'string')
-        return /^\d+$/.test(value) ? value : null;
-    if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0)
-        return String(value);
-    return null;
-}
-/** Meta 타임스탬프는 초 단위 epoch 다. */
-function epochSeconds(value) {
-    if (typeof value !== 'number' && typeof value !== 'string')
-        return null;
-    const seconds = Number(value);
-    if (!Number.isFinite(seconds) || seconds <= 0)
-        return null;
-    const date = new Date(seconds * 1000);
-    return Number.isNaN(date.getTime()) ? null : date;
 }
 //# sourceMappingURL=template-events.js.map
