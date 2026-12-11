@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.isWhatsAppCloudPayload = isWhatsAppCloudPayload;
 exports.toWhatsAppAddress = toWhatsAppAddress;
 exports.parseWhatsAppCloudWebhook = parseWhatsAppCloudWebhook;
+const template_events_1 = require("./template-events");
 function isWhatsAppCloudPayload(payload) {
     return (typeof payload === 'object' &&
         payload !== null &&
@@ -16,7 +17,7 @@ function toWhatsAppAddress(value) {
     return digits ? `whatsapp:+${digits}` : null;
 }
 function parseWhatsAppCloudWebhook(payload) {
-    const result = { events: [], skipped: [] };
+    const result = { events: [], templateEvents: [], skipped: [] };
     if (!isWhatsAppCloudPayload(payload)) {
         result.skipped.push({ reason: 'whatsapp_business_account 가 아님' });
         return result;
@@ -24,7 +25,15 @@ function parseWhatsAppCloudWebhook(payload) {
     for (const entry of arrayOf(payload.entry)) {
         for (const change of arrayOf(entry.changes)) {
             const { field, value } = (change ?? {});
-            // 라우팅(standby · messaging_handovers) · 템플릿 · 계정 웹훅은 이번 범위가 아니다(AXRND-188 첫 PR).
+            if ((0, template_events_1.isTemplateWebhookField)(field)) {
+                const parsed = (0, template_events_1.parseTemplateChange)(field, value, (entry ?? {}));
+                if ('skip' in parsed)
+                    result.skipped.push({ reason: parsed.skip, field });
+                else
+                    result.templateEvents.push(parsed.event);
+                continue;
+            }
+            // 라우팅(standby · messaging_handovers) · 계정 웹훅은 아직 범위가 아니다.
             if (field !== 'messages') {
                 result.skipped.push({ reason: '처리하지 않는 field', field: String(field) });
                 continue;

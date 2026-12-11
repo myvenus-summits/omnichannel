@@ -1,6 +1,7 @@
 export { encodeCloudTemplateId, parseCloudTemplateId, type WhatsAppCloudTemplate, type WhatsAppCloudTemplateComponent, } from './whatsapp-cloud/send';
 export { createTwilioMigratedTemplateResolver, type TwilioMigratedTemplateResolverOptions, type TemplateResolverCredentials, type TemplateResolverContext, } from './whatsapp-cloud/template-resolver';
 export { buildCloudTemplateFromTwilioContent, findCloudTemplateForContent, type TwilioContentDefinition, type CloudTemplateDefinition, type CloudTemplateDefinitionComponent, type CloudTemplateMatch, type CloudTemplateBuildResult, } from './whatsapp-cloud/template-mapping';
+export { TEMPLATE_WEBHOOK_FIELDS, type TemplateHookEvent, type TemplateStatusHookEvent, type TemplateCategoryHookEvent, type TemplateQualityHookEvent, } from './whatsapp-cloud/template-events';
 export { classifyWhatsAppError, shouldPauseBulkSend, type WhatsAppErrorCategory, } from './whatsapp-error-codes';
 export { createTemplateManager, toMetaTemplateName, TwilioTemplateManager, WhatsAppCloudTemplateManager, TemplateManagerError, TemplateCredentialError, TemplateProviderError, TemplateInputError, type CreateTemplateManagerOptions, type TemplateManager, type TemplateProvider, type TemplateCategory, type TemplateAccount, type TwilioTemplateAccount, type WhatsAppCloudTemplateAccount, type ManagedTemplate, type TemplateReview, type ListTemplatesOptions, type CreateTemplateInput, type CreateTemplateResult, type CreateTemplateReview, type SubmitForReviewInput, } from './template-manager';
 //# sourceMappingURL=index.d.ts.map

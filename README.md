@@ -1145,6 +1145,7 @@ const token = await whatsAppAdapter.generateAccessToken('user-identity');
    Cloud API 템플릿(이름 + 언어 + 구성 요소)으로 바꾼다. `cloud:<언어>:<이름>` 으로 넘기면 거치지 않는다.
    Twilio 에서 옮겨 온 템플릿이면 아래 「템플릿 대응」의 `createTwilioMigratedTemplateResolver` 를 넘긴다.
 8. Meta 앱 웹훅 콜백을 `https://<호스트>/webhooks/whatsapp-cloud` 로 등록하고 `messages` field 를 구독한다.
+   템플릿 상태를 웹훅으로 받으려면 템플릿 field 3개도 구독하고 `onTemplateEvent` 를 등록한다(아래 「템플릿 웹훅 훅」).
 
 #### 병행 기간 중복 막기
 
@@ -1219,6 +1220,43 @@ body 를 호스트가 따로 읽지 않는다.
    그 번호의 Twilio 경로 수신을 저장하지 않는 것과 같은 규칙). 그래야 sender 를 지우기 전까지 두 경로로 같은 메시지가
    와도 한 번만 처리된다.
 3. Twilio 를 끊으면(A9) 미들웨어를 지우고 훅의 `provider` 조건을 뗀다.
+
+#### 템플릿 웹훅 훅
+
+`@since 1.15.0` (AXRND-188). 템플릿 상태 · 카테고리 · 품질 변화를 `onTemplateEvent(event)` 하나로 받는다. 템플릿 상태를
+폴링하던 배치를 줄이는 자리다. 앱 웹훅 구독에 아래 field 를 켜야 온다(같은 콜백 `/webhooks/whatsapp-cloud`).
+
+| `event.type` | Meta field | 넘기는 것(공통: `messagingAccountId` · `templateId` · `templateName` · `language` · `occurredAt`) |
+|---|---|---|
+| `status` | `message_template_status_update` | `status`(패키지 어휘 — `TemplateReview.status` 와 같은 표) · `providerStatus`(Meta 원문) · `reason`(`NONE` 이면 null) · `category` · `rejection`(형식 오류 거절의 설명 · 권고) · `disabledAt` · `otherInfo`(정지 단계 안내) |
+| `category` | `template_category_update` | `phase: 'impending'`(재분류 예고 — `category` = 지금 값, `upcomingCategory` · `upcomingAt` = 바뀔 값 · 시각) · `phase: 'changed'`(`previousCategory` → `category`) |
+| `quality` | `message_template_quality_update` | `quality` · `previousQuality`(GREEN · YELLOW · RED · UNKNOWN) |
+
+```typescript
+OmnichannelModule.forRootAsync({
+  useFactory: (templates: TemplateSyncService) => ({
+    // ...
+    onTemplateEvent: async (event) => {
+      const clinicId = await templates.clinicOfMessagingAccount(event.messagingAccountId);
+      if (clinicId === null) return; // 우리 병원 계정이 아니면 무시
+      if (event.type === 'status') await templates.markReview(clinicId, event);
+      if (event.type === 'category' && event.phase === 'changed') await templates.setCategory(clinicId, event);
+    },
+  }),
+});
+```
+
+- **병원은 `messagingAccountId` 로 정한다.** 앱에 구독된 모든 메시징 계정(파트너 공유 포함)의 이벤트가 같은 URL 로 온다.
+  템플릿 이름만으로 찾으면 다른 병원의 같은 이름 템플릿을 고친다.
+- **실패하면** 웹훅이 500 으로 끝나 Meta 가 같은 요청을 다시 보낸다(최대 7일). 같은 요청의 메시지는 이미 저장돼 있어
+  건너뛰고 템플릿 훅만 다시 불린다 — 멱등이어야 한다.
+- **순서를 믿지 않는다.** Meta 웹훅은 늦거나 순서가 바뀌어 올 수 있다(문서). 지금 상태로 판단해야 하는 일(발송 막기 ·
+  다시 열기)은 `createTemplateManager(account).getReviewStatus` 로 다시 읽는다. 상태가 아니라 사건인 값(`FLAGGED` ·
+  `REINSTATED` · `LOCKED` · `LIMIT_EXCEEDED` · `ARCHIVED` · `UNARCHIVED`)은 `status: 'unknown'` 으로 온다.
+- `templateId` 는 문자열이다. Meta 는 JSON 숫자로 보내므로 2^53 을 넘으면 본문 파싱에서 자릿수가 깨진다 — 그때는 `null`
+  이고(경고 로그) 이름 + 언어로 찾는다.
+- 훅을 등록하지 않으면 템플릿 웹훅은 경고 로그만 남기고 200 이다.
+- 모양은 Meta 웹훅 참조 문서(12-11)를 따랐다. 실수신 payload 는 호스트 연결(AXRND-190) 때 대조한다.
 
 #### 오류 분류
 

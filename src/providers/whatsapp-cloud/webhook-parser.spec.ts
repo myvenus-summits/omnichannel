@@ -316,12 +316,13 @@ describe('parseWhatsAppCloudWebhook — 경계 · 이상 입력', () => {
     expect(parseWhatsAppCloudWebhook('x').events).toEqual([]);
   });
 
-  it('messages 가 아닌 field(템플릿 상태 · 라우팅 등)는 건너뛴다', () => {
-    const { events, skipped } = parseWhatsAppCloudWebhook(
-      payloadOf({ event: 'APPROVED', message_template_id: 1 }, 'message_template_status_update'),
+  it('처리하지 않는 field(라우팅 · 계정 웹훅)는 건너뛴다 — 템플릿 field 는 templateEvents 로 간다', () => {
+    const { events, templateEvents, skipped } = parseWhatsAppCloudWebhook(
+      payloadOf({ event: 'VERIFIED_ACCOUNT' }, 'account_update'),
     );
     expect(events).toEqual([]);
-    expect(skipped).toEqual([{ reason: '처리하지 않는 field', field: 'message_template_status_update' }]);
+    expect(templateEvents).toEqual([]);
+    expect(skipped).toEqual([{ reason: '처리하지 않는 field', field: 'account_update' }]);
   });
 
   it('from 이 없는 메시지(BSUID 전용 고객)는 저장하지 않고 건너뛴다 — 건너뛴 기록에 고객 정보가 없다', () => {

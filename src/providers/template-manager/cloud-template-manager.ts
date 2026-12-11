@@ -1,4 +1,4 @@
-import type { ApprovalStatus } from '../../interfaces/master-template.interface';
+import { toCloudApprovalStatus } from './cloud-status';
 import {
   callGraph,
   formatGraphError,
@@ -44,17 +44,6 @@ import {
 const TEMPLATE_FIELDS = 'id,name,language,status,category,parameter_format,components,rejected_reason';
 /** 쪽 상한 — 응답이 끝없이 next 를 주는 경우의 안전판(100 × 20). */
 const MAX_PAGES = 20;
-
-const CLOUD_STATUS: Record<string, ApprovalStatus> = {
-  APPROVED: 'approved',
-  PENDING: 'pending',
-  IN_APPEAL: 'pending',
-  REJECTED: 'rejected',
-  PAUSED: 'paused',
-  DISABLED: 'disabled',
-  PENDING_DELETION: 'deleted',
-  DELETED: 'deleted',
-};
 
 interface CloudComponent {
   type?: string;
@@ -108,7 +97,7 @@ function exampleVariables(body: CloudComponent | undefined): Record<string, stri
 
 function toReview(status: string, category?: string, rejectedReason?: string): TemplateReview {
   return {
-    status: status ? (CLOUD_STATUS[status.toUpperCase()] ?? 'unknown') : 'unknown',
+    status: toCloudApprovalStatus(status),
     ...(status ? { providerStatus: status } : {}),
     ...(category ? { category } : {}),
     ...(rejectedReason && rejectedReason !== 'NONE' ? { rejectionReason: rejectedReason } : {}),

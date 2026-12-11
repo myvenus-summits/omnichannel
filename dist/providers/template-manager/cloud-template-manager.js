@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.WhatsAppCloudTemplateManager = void 0;
+const cloud_status_1 = require("./cloud-status");
 const graph_1 = require("../whatsapp-cloud/graph");
 const template_upload_1 = require("../whatsapp-cloud/template-upload");
 const create_input_1 = require("./create-input");
@@ -27,16 +28,6 @@ const types_1 = require("./types");
 const TEMPLATE_FIELDS = 'id,name,language,status,category,parameter_format,components,rejected_reason';
 /** 쪽 상한 — 응답이 끝없이 next 를 주는 경우의 안전판(100 × 20). */
 const MAX_PAGES = 20;
-const CLOUD_STATUS = {
-    APPROVED: 'approved',
-    PENDING: 'pending',
-    IN_APPEAL: 'pending',
-    REJECTED: 'rejected',
-    PAUSED: 'paused',
-    DISABLED: 'disabled',
-    PENDING_DELETION: 'deleted',
-    DELETED: 'deleted',
-};
 function text(value) {
     return typeof value === 'string' ? value : '';
 }
@@ -60,7 +51,7 @@ function exampleVariables(body) {
 }
 function toReview(status, category, rejectedReason) {
     return {
-        status: status ? (CLOUD_STATUS[status.toUpperCase()] ?? 'unknown') : 'unknown',
+        status: (0, cloud_status_1.toCloudApprovalStatus)(status),
         ...(status ? { providerStatus: status } : {}),
         ...(category ? { category } : {}),
         ...(rejectedReason && rejectedReason !== 'NONE' ? { rejectionReason: rejectedReason } : {}),

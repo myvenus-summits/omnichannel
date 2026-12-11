@@ -1,4 +1,5 @@
 import type { NormalizedWebhookEvent } from '../../types';
+import { type TemplateHookEvent } from './template-events';
 /**
  * WhatsApp Cloud API 웹훅(`object: whatsapp_business_account`) → 정규화 이벤트.
  *
@@ -24,6 +25,8 @@ export interface SkippedCloudItem {
 }
 export interface CloudWebhookParseResult {
     events: CloudWebhookEvent[];
+    /** 템플릿 상태 · 카테고리 · 품질 웹훅(`message_template_*` · `template_category_update`). @since 1.15.0 */
+    templateEvents: TemplateHookEvent[];
     skipped: SkippedCloudItem[];
 }
 export declare function isWhatsAppCloudPayload(payload: unknown): boolean;
