@@ -23,4 +23,5 @@ __exportStar(require("./repository.interface"), exports);
 __exportStar(require("./message-template.interface"), exports);
 __exportStar(require("./storage.interface"), exports);
 __exportStar(require("./master-template.interface"), exports);
+__exportStar(require("./inbound-quarantine.interface"), exports);
 //# sourceMappingURL=index.js.map

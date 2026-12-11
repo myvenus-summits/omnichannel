@@ -16,6 +16,18 @@ export interface CloudWebhookEvent {
     event: NormalizedWebhookEvent;
     /** 이 이벤트를 받은 우리 번호의 Cloud API id(`metadata.phone_number_id`). */
     phoneNumberId: string | null;
+    /** 고객이 보낸 · 상태가 바뀐 시각(Meta `timestamp`). 없으면 null. 격리 판정(나이)에 쓴다. @since 1.16.0 */
+    occurredAt: Date | null;
+    /**
+     * 이 이벤트 하나만 담은 웹훅 본문 — 원래 요청과 같은 모양이라 그대로 다시 처리할 수 있다(수신 격리 ·
+     * replay). 같은 `value` 의 다른 메시지 · 상태와 다른 고객의 `contacts` 는 뺀다. @since 1.16.0
+     */
+    source: unknown;
+}
+/** 템플릿 웹훅 이벤트와 그 하나만 담은 웹훅 본문. @since 1.16.0 */
+export interface CloudTemplateWebhookEvent {
+    event: TemplateHookEvent;
+    source: unknown;
 }
 /** 정규화하지 못하고 건너뛴 항목. 로그용이라 고객 정보를 싣지 않는다. */
 export interface SkippedCloudItem {
@@ -26,7 +38,7 @@ export interface SkippedCloudItem {
 export interface CloudWebhookParseResult {
     events: CloudWebhookEvent[];
     /** 템플릿 상태 · 카테고리 · 품질 웹훅(`message_template_*` · `template_category_update`). @since 1.15.0 */
-    templateEvents: TemplateHookEvent[];
+    templateEvents: CloudTemplateWebhookEvent[];
     skipped: SkippedCloudItem[];
 }
 export declare function isWhatsAppCloudPayload(payload: unknown): boolean;

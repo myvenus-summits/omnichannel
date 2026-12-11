@@ -2,6 +2,32 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.16.0] - 2026-12-11
+
+### Added
+
+- 수신 영구 실패 격리 `inboundQuarantine: { store, afterMs? }` — WhatsApp Cloud API · Instagram 웹훅에서 처리에 실패한 이벤트가 생긴 지 기준 시간이 지났으면 그 이벤트 하나만 호스트 `store` 에 넘기고 웹훅을 200 으로 끝낸다. 기준 기본값은 WhatsApp 1시간, Instagram 10분(전달 실패가 1시간 이어지면 Meta 가 웹훅 구독을 해제한다 — Messenger 웹훅 문서). 그 전의 실패 · 시각을 모르는 이벤트 · 저장 실패는 지금처럼 500 → 재전송. (AXRND-188)
+  - 격리 항목 `QuarantinedInboundEvent` 의 `payload` 는 그 이벤트 하나만 담은 원래 모양의 웹훅 본문이다 — `WebhookService.replayQuarantinedEvent({ source, payload })` 로 다시 처리한다. replay 는 다시 격리하지 않고 실패를 던진다.
+  - 격리하면 고정 표식 `inbound_event_quarantined`(`INBOUND_QUARANTINE_LOG_MARKER`)로 ERROR 로그(알람용). 고객 번호 · 본문 · wamid 전체(번호를 담고 있다)는 싣지 않는다.
+- `CloudWebhookEvent.occurredAt` · `source`, 템플릿 웹훅 이벤트의 `source`(내부 파서 결과).
+- `InstagramAdapter.parseWebhookEvents(payload)` — 한 요청의 이벤트를 전부(시각 · 이벤트 하나짜리 본문 포함).
+
+### Changed
+
+- Cloud API · Instagram 웹훅: 한 이벤트가 실패해도 같은 요청의 나머지 이벤트를 계속 처리하고, 끝에 첫 실패를 올린다(500). 예전에는 첫 실패에서 멈춰 뒤 이벤트가 재전송 때까지 밀렸다. 템플릿 훅 실패도 같다.
+
+### Fixed
+
+- Instagram 웹훅이 한 요청에 묶여 온 이벤트 중 **첫 이벤트만** 처리하고 나머지를 200 과 함께 버리던 것. Graph 웹훅 문서는 최대 1,000건까지 묶어 보낸다고 적는다(묶음은 보장되지 않음). 한 이벤트를 읽다 터지면 그 이벤트만 건너뛴다(예전엔 요청 전체를 버렸다).
+
+### 소비처가 알아야 할 것
+
+- `inboundQuarantine` 를 등록하지 않으면 실패는 1.15.0 처럼 500 → 재전송이다(이벤트별 계속 처리 · Instagram 묶음 처리는 등록과 무관하게 바뀐다).
+- **Instagram 을 받는 호스트는 등록을 권한다.** 독이 든 이벤트 하나가 1시간 동안 500 을 내면 Meta 가 그 계정의 웹훅 구독을 해제한다. 1.11.0 부터 Instagram 처리 실패가 500 이다(MD 운영 12-10 ~ 12-11 실패 로그 0건 — 아직 일어나지 않았다).
+- 호스트 저장소: `source` + `externalId` 로 덮어쓴다(재전송이 처리 중인 요청과 겹치면 두 번 올 수 있다). `payload` 에 고객 원문이 있다.
+- 알람: 로그 메트릭 필터를 `inbound_event_quarantined` 에 건다.
+- Instagram 묶음을 이제 전부 처리하므로 그런 요청의 응답은 이벤트 수만큼 늦어진다.
+
 ## [1.15.0] - 2026-12-11
 
 ### Added

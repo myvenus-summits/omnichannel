@@ -25,6 +25,19 @@ export interface CloudWebhookEvent {
   event: NormalizedWebhookEvent;
   /** 이 이벤트를 받은 우리 번호의 Cloud API id(`metadata.phone_number_id`). */
   phoneNumberId: string | null;
+  /** 고객이 보낸 · 상태가 바뀐 시각(Meta `timestamp`). 없으면 null. 격리 판정(나이)에 쓴다. @since 1.16.0 */
+  occurredAt: Date | null;
+  /**
+   * 이 이벤트 하나만 담은 웹훅 본문 — 원래 요청과 같은 모양이라 그대로 다시 처리할 수 있다(수신 격리 ·
+   * replay). 같은 `value` 의 다른 메시지 · 상태와 다른 고객의 `contacts` 는 뺀다. @since 1.16.0
+   */
+  source: unknown;
+}
+
+/** 템플릿 웹훅 이벤트와 그 하나만 담은 웹훅 본문. @since 1.16.0 */
+export interface CloudTemplateWebhookEvent {
+  event: TemplateHookEvent;
+  source: unknown;
 }
 
 /** 정규화하지 못하고 건너뛴 항목. 로그용이라 고객 정보를 싣지 않는다. */
@@ -37,7 +50,7 @@ export interface SkippedCloudItem {
 export interface CloudWebhookParseResult {
   events: CloudWebhookEvent[];
   /** 템플릿 상태 · 카테고리 · 품질 웹훅(`message_template_*` · `template_category_update`). @since 1.15.0 */
-  templateEvents: TemplateHookEvent[];
+  templateEvents: CloudTemplateWebhookEvent[];
   skipped: SkippedCloudItem[];
 }
 
@@ -66,10 +79,11 @@ export function parseWhatsAppCloudWebhook(payload: unknown): CloudWebhookParseRe
   for (const entry of arrayOf((payload as { entry?: unknown }).entry)) {
     for (const change of arrayOf((entry as { changes?: unknown }).changes)) {
       const { field, value } = (change ?? {}) as { field?: unknown; value?: unknown };
+      const entryContext = (entry ?? {}) as EntryContext;
       if (isTemplateWebhookField(field)) {
-        const parsed = parseTemplateChange(field, value, (entry ?? {}) as { id?: unknown; time?: unknown });
+        const parsed = parseTemplateChange(field, value, entryContext);
         if ('skip' in parsed) result.skipped.push({ reason: parsed.skip, field });
-        else result.templateEvents.push(parsed.event);
+        else result.templateEvents.push({ event: parsed.event, source: singleChangePayload(entryContext, field, value) });
         continue;
       }
       // 라우팅(standby · messaging_handovers) · 계정 웹훅은 아직 범위가 아니다.
@@ -78,10 +92,29 @@ export function parseWhatsAppCloudWebhook(payload: unknown): CloudWebhookParseRe
         continue;
       }
       if (typeof value !== 'object' || value === null) continue;
-      parseMessagesValue(value as MessagesValue, result);
+      parseMessagesValue(value as MessagesValue, entryContext, result);
     }
   }
   return result;
+}
+
+interface EntryContext {
+  id?: unknown;
+  time?: unknown;
+}
+
+/** 변경 하나만 담은 웹훅 본문(원래 요청과 같은 모양). */
+function singleChangePayload(entry: EntryContext, field: string, value: unknown): unknown {
+  return {
+    object: 'whatsapp_business_account',
+    entry: [
+      {
+        ...(entry.id !== undefined ? { id: entry.id } : {}),
+        ...(entry.time !== undefined ? { time: entry.time } : {}),
+        changes: [{ field, value }],
+      },
+    ],
+  };
 }
 
 interface MessagesValue {
@@ -89,27 +122,44 @@ interface MessagesValue {
   contacts?: unknown;
   messages?: unknown;
   statuses?: unknown;
+  [key: string]: unknown;
 }
 
-function parseMessagesValue(value: MessagesValue, result: CloudWebhookParseResult): void {
+function parseMessagesValue(value: MessagesValue, entry: EntryContext, result: CloudWebhookParseResult): void {
   const phoneNumberId =
     typeof value.metadata?.phone_number_id === 'string' ? value.metadata.phone_number_id : null;
   const businessAddress = toWhatsAppAddress(value.metadata?.display_phone_number);
   const names = contactNamesOf(value.contacts);
+
+  // 이벤트 하나만 담은 본문의 공통 부분 — 메시지 · 상태 배열과 고객 이름 목록은 이벤트마다 다시 넣는다.
+  const { messages: _messages, statuses: _statuses, contacts: _contacts, ...shared } = value;
+  const sourceOf = (part: Record<string, unknown>) =>
+    singleChangePayload(entry, 'messages', { ...shared, ...part });
 
   for (const raw of arrayOf(value.messages)) {
     const parsed = parseInbound(raw, businessAddress, phoneNumberId, names);
     if ('skip' in parsed) {
       result.skipped.push(parsed.skip);
     } else {
-      result.events.push({ event: parsed.event, phoneNumberId });
+      const contact = contactOf(value.contacts, (raw as { from?: unknown }).from);
+      result.events.push({
+        event: parsed.event,
+        phoneNumberId,
+        occurredAt: epochSecondsToDate((raw as { timestamp?: unknown }).timestamp),
+        source: sourceOf({ ...(contact ? { contacts: [contact] } : {}), messages: [raw] }),
+      });
     }
   }
 
   for (const raw of arrayOf(value.statuses)) {
     const event = parseStatus(raw);
     if (event) {
-      result.events.push({ event, phoneNumberId });
+      result.events.push({
+        event,
+        phoneNumberId,
+        occurredAt: epochSecondsToDate((raw as { timestamp?: unknown }).timestamp),
+        source: sourceOf({ statuses: [raw] }),
+      });
     } else {
       result.skipped.push({ reason: '읽을 수 없는 상태', messageType: statusName(raw) });
     }
@@ -396,6 +446,13 @@ function referralOf(raw: Record<string, unknown> | undefined): CtwaReferral | un
  * 발신자 이름은 메시지 항목이 아니라 같은 `value` 의 `contacts[]` 에 온다. `wa_id` 로 짝짓는다 — 배열
  * 위치로 짝지으면 틀린 이름이 저장되고, 대화 이름은 한번 채우면 덮지 않으므로 영구히 남는다.
  */
+/** 메시지를 보낸 고객의 `contacts[]` 항목(`wa_id` 로 짝짓는다). 없으면 null. */
+function contactOf(contacts: unknown, from: unknown): unknown {
+  const address = toWhatsAppAddress(from);
+  if (!address) return null;
+  return arrayOf(contacts).find((c) => toWhatsAppAddress((c as { wa_id?: unknown } | null)?.wa_id) === address) ?? null;
+}
+
 function contactNamesOf(contacts: unknown): Map<string, string> {
   const names = new Map<string, string>();
   for (const contact of arrayOf(contacts)) {

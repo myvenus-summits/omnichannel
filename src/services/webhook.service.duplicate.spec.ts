@@ -36,6 +36,12 @@ const mockInstagramAdapter = {
   parseWebhookPayload: jest.fn(),
   fetchUserProfile: jest.fn(),
   channel: 'instagram' as const,
+  // 서비스는 한 요청의 이벤트를 전부 받는다(AXRND-188 3차 ③) — 이 스펙은 이벤트 하나짜리 요청만 본다.
+  // jest.fn 이 아니다 — beforeEach 의 resetAllMocks 가 구현을 지운다.
+  parseWebhookEvents: (payload: unknown) => {
+    const event = mockInstagramAdapter.parseWebhookPayload(payload);
+    return { events: event ? [{ event, occurredAt: null, source: payload }] : [] };
+  },
 };
 
 const mockGateway = {

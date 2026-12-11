@@ -251,32 +251,50 @@ export class InstagramAdapter implements ChannelAdapter {
   /**
    * Parse Instagram webhook payload into normalized event
    */
+  /**
+   * 첫 이벤트 하나만. 웹훅 처리는 한 요청의 이벤트를 전부 돌려주는 `parseWebhookEvents` 를 쓴다.
+   */
   parseWebhookPayload(payload: unknown): NormalizedWebhookEvent | null {
-    try {
-      const instagramPayload = payload as InstagramWebhookDto;
+    return this.parseWebhookEvents(payload).events[0]?.event ?? null;
+  }
 
-      if (instagramPayload.object !== 'instagram') {
-        return null;
-      }
-
-      for (const entry of instagramPayload.entry) {
-        if (!entry.messaging || entry.messaging.length === 0) {
-          continue;
-        }
-
-        for (const event of entry.messaging) {
-          const parsed = this.parseMessagingEvent(event, entry.id);
-          if (parsed) {
-            return parsed;
-          }
-        }
-      }
-
-      return null;
-    } catch (error) {
-      this.logger.error('Failed to parse Instagram webhook payload', error);
-      return null;
+  /**
+   * 한 요청의 이벤트를 전부 돌려준다(AXRND-188 3차 ③). Meta 는 여러 계정 · 여러 이벤트를 한 요청에 묶어
+   * 보낼 수 있다(Graph 웹훅 문서: 최대 1,000건, 묶음은 보장되지 않음). 예전처럼 첫 이벤트만 읽으면 나머지가
+   * 200 과 함께 사라진다.
+   *
+   * 이벤트마다 그 하나만 담은 본문(`source`)과 시각(`occurredAt`, Meta `timestamp` — 밀리초)을 함께 준다 —
+   * 수신 격리 · replay 에 쓴다. 한 이벤트를 읽다 터지면 그 이벤트만 건너뛴다.
+   */
+  parseWebhookEvents(payload: unknown): {
+    events: Array<{ event: NormalizedWebhookEvent; occurredAt: Date | null; source: unknown }>;
+  } {
+    const events: Array<{ event: NormalizedWebhookEvent; occurredAt: Date | null; source: unknown }> = [];
+    const instagramPayload = payload as InstagramWebhookDto | null;
+    if (!instagramPayload || instagramPayload.object !== 'instagram' || !Array.isArray(instagramPayload.entry)) {
+      return { events };
     }
+
+    for (const entry of instagramPayload.entry) {
+      if (!entry || !Array.isArray(entry.messaging) || entry.messaging.length === 0) continue;
+      const { messaging: _messaging, ...entryRest } = entry;
+      for (const event of entry.messaging) {
+        try {
+          const parsed = this.parseMessagingEvent(event, entry.id);
+          if (!parsed) continue;
+          events.push({
+            event: parsed,
+            occurredAt: millisToDate(event?.timestamp),
+            source: { object: 'instagram', entry: [{ ...entryRest, messaging: [event] }] },
+          });
+        } catch (error) {
+          this.logger.error(
+            `Failed to parse Instagram webhook event — 건너뛴다: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+    }
+    return { events };
   }
 
   /**
@@ -930,4 +948,13 @@ export class InstagramAdapter implements ChannelAdapter {
     return senderId === this.instagramBusinessAccountId ? 'outbound' : 'inbound';
   }
 
+}
+
+/** Meta Messenger · Instagram 웹훅 `timestamp` 는 밀리초 epoch 다(문서 예시 13자리). */
+function millisToDate(value: unknown): Date | null {
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  const ms = Number(value);
+  if (!Number.isFinite(ms) || ms <= 0) return null;
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? null : date;
 }

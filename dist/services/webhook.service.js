@@ -13,7 +13,7 @@ var __param = (this && this.__param) || function (paramIndex, decorator) {
 };
 var WebhookService_1;
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.WebhookService = exports.INBOUND_HOOK_METADATA_KEY = void 0;
+exports.WebhookService = exports.DEFAULT_QUARANTINE_AFTER_MS = exports.INBOUND_QUARANTINE_LOG_MARKER = exports.INBOUND_HOOK_METADATA_KEY = void 0;
 exports.isPlaceholderContactName = isPlaceholderContactName;
 exports.isAdReferral = isAdReferral;
 exports.shouldReplaceConversationReferral = shouldReplaceConversationReferral;
@@ -35,6 +35,26 @@ const whatsapp_error_codes_1 = require("../providers/whatsapp-error-codes");
  * (훅을 등록하기 전에 저장된 것)는 다시 부르지 않는다.
  */
 exports.INBOUND_HOOK_METADATA_KEY = 'omnichannelInboundHook';
+/**
+ * 수신 격리 로그의 고정 표식(AXRND-188 3차 ③). 호스트 CloudWatch 메트릭 필터가 이 문자열로 격리 건수를 센다 —
+ * 바꾸면 필터가 조용히 죽는다.
+ */
+exports.INBOUND_QUARANTINE_LOG_MARKER = 'inbound_event_quarantined';
+/** 격리 기준 나이 기본값. Instagram 은 실패 1시간이면 구독이 해제되므로 훨씬 짧다. */
+exports.DEFAULT_QUARANTINE_AFTER_MS = {
+    whatsapp_cloud: 60 * 60 * 1000,
+    instagram: 10 * 60 * 1000,
+};
+/** 공급사 메시지 id(메시지 · 상태 · 반응 대상). */
+function externalIdOf(event) {
+    return (event.message?.channelMessageId ?? event.status?.messageId ?? event.reaction?.targetMessageId ?? null);
+}
+/** 로그에 싣는 id 끝자리 — wamid 는 base64 로 고객 번호를 담고 있어 전체를 남기지 않는다. */
+function tailOf(id) {
+    if (!id)
+        return '(id 없음)';
+    return id.length > 8 ? `…${id.slice(-8)}` : id;
+}
 /** 훅이 실패했을 때 웹훅을 실패로 끝내면 공급사가 다시 보내 주는 경로인가(Cloud API · Instagram). */
 function redeliversOnFailure(channel, provider) {
     return channel === 'instagram' || provider === 'meta_cloud';
@@ -228,10 +248,26 @@ let WebhookService = WebhookService_1 = class WebhookService {
      * WhatsApp Cloud API 웹훅 — 서명은 컨트롤러가 이미 검증했다(AXRND-188).
      *
      * 한 요청의 이벤트를 **순서대로** 처리한다. 같은 고객의 메시지 둘이 동시에 처리되면 대화가 두 개
-     * 생길 수 있다. 처리 중 오류는 삼키지 않고 올린다 — 컨트롤러가 200 이 아닌 응답을 주고 Meta 가 요청
-     * 전체를 다시 보낸다(최대 7일). 이미 저장된 메시지는 메시지 id 로 건너뛰므로 다시 받아도 안전하다.
+     * 생길 수 있다. 한 이벤트가 실패해도 나머지는 계속 처리하고, 끝에 실패를 올린다 — 컨트롤러가 500 을 주고
+     * Meta 가 요청 전체를 다시 보낸다(최대 7일). 이미 저장된 메시지는 메시지 id 로 건너뛰므로 다시 받아도 안전하다.
+     * 오래된 이벤트의 실패는 `inboundQuarantine` 이 있으면 격리하고 200 으로 끝낸다(3차 ③).
      */
     async handleWhatsAppCloudWebhook(payload) {
+        await this.processWhatsAppCloud(payload, true);
+    }
+    /**
+     * 격리한 이벤트를 다시 처리한다(AXRND-188 3차 ③). 원인을 고친 배포 뒤 호스트가 부른다.
+     * 다시 실패하면 격리하지 않고 **던진다** — 호스트는 격리 행을 남겨 둔다. 이미 처리된 메시지는 메시지 id 로
+     * 건너뛰므로(수신 훅이 실패했던 메시지는 훅만 다시 부른다) 같은 행을 두 번 되살려도 안전하다.
+     */
+    async replayQuarantinedEvent(item) {
+        if (item.source === 'whatsapp_cloud')
+            return this.processWhatsAppCloud(item.payload, false);
+        if (item.source === 'instagram')
+            return this.processInstagram(item.payload, false);
+        throw new Error(`모르는 격리 출처: ${String(item.source)}`);
+    }
+    async processWhatsAppCloud(payload, quarantine) {
         if (!this.whatsappCloudAdapter) {
             throw new Error('WhatsAppCloudAdapter 가 등록되지 않았다');
         }
@@ -244,38 +280,106 @@ let WebhookService = WebhookService_1 = class WebhookService {
             }
             this.logger.warn(`WhatsApp Cloud 웹훅에서 건너뛴 항목: ${[...counts].map(([k, n]) => `${k} ×${n}`).join(', ')}`);
         }
-        for (const { event } of events) {
-            await this.processEvent(event, 'whatsapp', undefined, 'meta_cloud');
-        }
-        await this.handleTemplateEvents(templateEvents);
+        const units = events.map(({ event, occurredAt, source }) => ({
+            kind: event.type,
+            externalId: externalIdOf(event),
+            label: `${event.type} ${tailOf(externalIdOf(event))}`,
+            occurredAt,
+            source,
+            run: () => this.processEvent(event, 'whatsapp', undefined, 'meta_cloud'),
+        }));
+        units.push(...this.templateUnits(templateEvents));
+        await this.runIsolated('whatsapp_cloud', units, quarantine);
     }
     /**
      * 템플릿 상태 · 카테고리 · 품질 웹훅 → 호스트 `onTemplateEvent`(AXRND-188 3차 ②).
      *
-     * 실패는 삼키지 않고 올린다 — 컨트롤러가 500 을 주고 Meta 가 요청 전체를 다시 보낸다. 같은 요청의 메시지는
-     * 이미 저장돼 있어 메시지 id 로 건너뛰므로, 다시 와도 훅만 한 번 더 불린다(호스트는 멱등).
+     * 실패는 다른 이벤트와 같다 — 500 → Meta 재전송(같은 요청의 메시지는 메시지 id 로 건너뛰고 훅만 다시
+     * 불린다, 호스트는 멱등), 오래됐으면 격리.
      */
-    async handleTemplateEvents(templateEvents) {
+    templateUnits(templateEvents) {
         if (templateEvents.length === 0)
-            return;
+            return [];
         const hook = this.options?.onTemplateEvent;
         if (!hook) {
             this.logger.warn(`템플릿 웹훅 ${templateEvents.length}건을 받았지만 onTemplateEvent 가 없다 — 건너뛴다(앱 구독에서 템플릿 field 를 빼거나 훅을 등록한다)`);
-            return;
+            return [];
         }
-        for (const event of templateEvents) {
-            const label = `${event.type} ${event.templateName}/${event.language || '?'} (account ${event.messagingAccountId})`;
-            if (event.templateId === null) {
-                this.logger.warn(`템플릿 웹훅 ${label}: 템플릿 id 를 믿을 수 없어 이름 · 언어로만 넘긴다`);
-            }
+        return templateEvents.map(({ event, source }) => {
+            const label = `template ${event.type} ${event.templateName}/${event.language || '?'} (account ${event.messagingAccountId})`;
+            return {
+                kind: 'template',
+                externalId: event.templateId,
+                label,
+                occurredAt: event.occurredAt,
+                source,
+                run: async () => {
+                    if (event.templateId === null) {
+                        this.logger.warn(`템플릿 웹훅 ${label}: 템플릿 id 를 믿을 수 없어 이름 · 언어로만 넘긴다`);
+                    }
+                    await hook(event);
+                },
+            };
+        });
+    }
+    /**
+     * 이벤트를 하나씩 처리한다. 하나가 실패해도 나머지는 계속하고, 끝에 첫 실패를 올린다(컨트롤러 → 500 →
+     * 재전송). 실패한 이벤트가 충분히 오래됐고 `inboundQuarantine` 이 있으면 그 이벤트만 격리하고 실패로
+     * 세지 않는다(3차 ③). 형제가 이미 처리됐어도 재전송은 안전하다 — 메시지 id 로 건너뛴다.
+     */
+    async runIsolated(source, units, quarantine) {
+        let failed = false;
+        let firstFailure;
+        for (const unit of units) {
             try {
-                await hook(event);
+                await unit.run();
             }
             catch (error) {
-                this.logger.error(`Template hook failed for ${label} — 실패 응답으로 재전송을 기다린다: ${errorText(error)}`);
-                throw error;
+                if (quarantine && (await this.quarantine(source, unit, error)))
+                    continue;
+                this.logger.error(`${source} 웹훅 이벤트 처리 실패 — ${unit.label}: ${errorText(error)}${quarantine ? ' (실패 응답으로 재전송을 기다린다)' : ''}`);
+                if (!failed) {
+                    failed = true;
+                    firstFailure = error;
+                }
             }
         }
+        if (failed)
+            throw firstFailure;
+    }
+    /** 격리했으면 true. 격리 설정이 없거나, 아직 젊거나, 시각을 모르거나, 저장이 실패하면 false(→ 재전송). */
+    async quarantine(source, unit, error) {
+        const config = this.options?.inboundQuarantine;
+        if (!config || !unit.occurredAt)
+            return false;
+        const afterMs = source === 'instagram'
+            ? (config.afterMs?.instagram ?? exports.DEFAULT_QUARANTINE_AFTER_MS.instagram)
+            : (config.afterMs?.whatsappCloud ?? exports.DEFAULT_QUARANTINE_AFTER_MS.whatsapp_cloud);
+        const now = new Date();
+        const ageMs = now.getTime() - unit.occurredAt.getTime();
+        if (ageMs < afterMs)
+            return false;
+        const reason = errorText(error);
+        try {
+            await config.store({
+                source,
+                kind: unit.kind,
+                externalId: unit.externalId,
+                occurredAt: unit.occurredAt,
+                quarantinedAt: now,
+                ageMs,
+                error: reason,
+                payload: unit.source,
+            });
+        }
+        catch (storeError) {
+            this.logger.error(`${source} 이벤트 격리 저장 실패 — ${unit.label}: ${errorText(storeError)} (실패 응답으로 재전송을 기다린다)`);
+            return false;
+        }
+        // 알람용 고정 표식 — 호스트 로그 메트릭 필터가 이 문자열로 센다. 바꾸면 필터도 같이 바꾼다.
+        this.logger.error(`${exports.INBOUND_QUARANTINE_LOG_MARKER} source=${source} kind=${unit.kind} id=${tailOf(unit.externalId)} ageMin=${Math.floor(ageMs / 60000)} — ` +
+            `${Math.round(afterMs / 60000)}분이 지나도 처리에 실패해 격리하고 200 으로 끝냈다. 원인을 고친 뒤 replayQuarantinedEvent 로 되살린다: ${reason}`);
+        return true;
     }
     async handleMetaWebhook(payload) {
         this.logger.log('Processing Meta webhook');
@@ -294,13 +398,29 @@ let WebhookService = WebhookService_1 = class WebhookService {
         }
     }
     async handleInstagramWebhook(payload) {
+        await this.processInstagram(payload, true);
+    }
+    /**
+     * Instagram 웹훅 — 한 요청에 이벤트가 여럿 묶여 올 수 있다(Graph 웹훅 문서: 최대 1,000건, 묶음은 보장되지
+     * 않음). 예전에는 첫 이벤트만 처리하고 200 을 줘서 나머지가 사라졌다. 이제 전부 순서대로 처리하고 실패는
+     * Cloud 와 같이 다룬다(3차 ③). Instagram 은 실패가 1시간 이어지면 구독이 해제되므로 격리 기본값이 짧다.
+     */
+    async processInstagram(payload, quarantine) {
         this.logger.log('Processing Instagram webhook');
-        const event = this.instagramAdapter.parseWebhookPayload(payload);
-        if (!event) {
+        const { events } = this.instagramAdapter.parseWebhookEvents(payload);
+        if (events.length === 0) {
             this.logger.warn('Could not parse Instagram webhook payload');
             return;
         }
-        await this.processEvent(event, 'instagram');
+        const units = events.map(({ event, occurredAt, source }) => ({
+            kind: event.type,
+            externalId: externalIdOf(event),
+            label: `${event.type} ${tailOf(externalIdOf(event))}`,
+            occurredAt,
+            source,
+            run: () => this.processEvent(event, 'instagram'),
+        }));
+        await this.runIsolated('instagram', units, quarantine);
     }
     verifyMetaWebhook(verifyToken, challenge) {
         if (verifyToken === this.metaWebhookVerifyToken) {
