@@ -1,5 +1,8 @@
 "use strict";
-/** WhatsApp Cloud API 웹훅 값 읽기 — 파서들이 같이 쓴다(내부 구현, 패키지 루트로 내보내지 않는다). */
+/**
+ * WhatsApp Cloud API 웹훅 값 읽기 — 파서들이 같이 쓴다(내부 구현, 패키지 루트로 내보내지 않는다).
+ * `toWhatsAppAddress` 만 예외로 `webhook-parser` 가 옛 경로 호환을 위해 다시 내보낸다.
+ */
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.toWhatsAppAddress = toWhatsAppAddress;
 exports.str = str;

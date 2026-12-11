@@ -1,6 +1,6 @@
 import type { ApprovalStatus } from '../../interfaces/master-template.interface';
 import { toCloudApprovalStatus } from '../template-manager/cloud-status';
-import { epochSeconds, idString, objectOf, str } from './webhook-values';
+import { epochSeconds, idString, objectOf, str, type EntryContext } from './webhook-values';
 
 /**
  * WhatsApp Cloud API 템플릿 웹훅 3종 → 정규화 이벤트 (AXRND-188 3차 ②).
@@ -101,11 +101,6 @@ export type TemplateHookEvent =
   | TemplateQualityHookEvent;
 
 export type TemplateParse = { event: TemplateHookEvent } | { skip: string };
-
-interface EntryContext {
-  id?: unknown;
-  time?: unknown;
-}
 
 export function parseTemplateChange(
   field: TemplateWebhookField,

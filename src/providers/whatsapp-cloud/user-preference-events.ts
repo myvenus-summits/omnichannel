@@ -13,7 +13,7 @@
  * - 관심 있음 · 관심 없음 피드백은 이 웹훅을 부르지 않는다(Meta 마케팅 템플릿 문서).
  */
 
-import { epochSeconds, idString, objectOf, str, toWhatsAppAddress } from './webhook-values';
+import { epochSeconds, idString, objectOf, str, toWhatsAppAddress, type EntryContext } from './webhook-values';
 
 export const USER_PREFERENCES_FIELD = 'user_preferences';
 
@@ -47,11 +47,6 @@ export interface UserPreferenceHookEvent {
 
 /** 항목 하나 — 이벤트와, 그 고객 것만 남긴 `value`(격리 · 다시 처리용 본문). */
 export type UserPreferenceParse = { event: UserPreferenceHookEvent; value: unknown } | { skip: string };
-
-interface EntryContext {
-  id?: unknown;
-  time?: unknown;
-}
 
 export function parseUserPreferencesChange(value: unknown, entry: EntryContext): UserPreferenceParse[] {
   const messagingAccountId = idString(entry.id);

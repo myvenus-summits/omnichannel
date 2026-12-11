@@ -12,7 +12,7 @@ import {
   parseUserPreferencesChange,
   type UserPreferenceHookEvent,
 } from './user-preference-events';
-import { toWhatsAppAddress } from './webhook-values';
+import { toWhatsAppAddress, type EntryContext } from './webhook-values';
 
 /**
  * WhatsApp Cloud API 웹훅(`object: whatsapp_business_account`) → 정규화 이벤트.
@@ -116,11 +116,6 @@ export function parseWhatsAppCloudWebhook(payload: unknown): CloudWebhookParseRe
     }
   }
   return result;
-}
-
-interface EntryContext {
-  id?: unknown;
-  time?: unknown;
 }
 
 /** 변경 하나만 담은 웹훅 본문(원래 요청과 같은 모양). */

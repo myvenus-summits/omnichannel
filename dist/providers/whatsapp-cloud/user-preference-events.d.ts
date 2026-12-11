@@ -12,6 +12,7 @@
  *   비즈니스 범위 사용자 id(`user_id`, 켠 계정만)만 올 수 있다.
  * - 관심 있음 · 관심 없음 피드백은 이 웹훅을 부르지 않는다(Meta 마케팅 템플릿 문서).
  */
+import { type EntryContext } from './webhook-values';
 export declare const USER_PREFERENCES_FIELD = "user_preferences";
 export declare function isUserPreferencesField(field: unknown): field is typeof USER_PREFERENCES_FIELD;
 export interface UserPreferenceHookEvent {
@@ -44,10 +45,5 @@ export type UserPreferenceParse = {
 } | {
     skip: string;
 };
-interface EntryContext {
-    id?: unknown;
-    time?: unknown;
-}
 export declare function parseUserPreferencesChange(value: unknown, entry: EntryContext): UserPreferenceParse[];
-export {};
 //# sourceMappingURL=user-preference-events.d.ts.map
