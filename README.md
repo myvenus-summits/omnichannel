@@ -1271,6 +1271,57 @@ Cloud 코드도 Twilio 코드와 같은 칸에 실리므로, Twilio 코드표만
 호스트 전역 예외 필터 · 오류 알림을 타지 않으므로 요청 body(고객 번호 · 메시지)가 알림에 실리지 않는다.
 실패는 패키지 ERROR · WARN 로그로 본다. `POST /webhooks/meta` 도 같다.
 
+#### 수신 영구 실패 격리
+
+`@since 1.16.0` (AXRND-188). WhatsApp Cloud API(`/webhooks/whatsapp-cloud`)와 Instagram(`/webhooks/meta`) 공통.
+
+**늘 그렇다(옵션과 무관)**: 한 요청에 묶인 이벤트는 하나가 실패해도 나머지를 계속 처리하고, 실패가 있으면 끝에 500 으로
+끝내 Meta 재전송을 기다린다(이미 처리된 형제는 재전송 때 메시지 id 로 건너뛴다). Instagram 은 묶인 이벤트를 **전부**
+처리한다 — 1.15.0 까지는 첫 이벤트만 처리하고 나머지는 200 과 함께 버렸다(Graph 웹훅 문서: 최대 1,000건까지 묶어 보낸다).
+
+**`inboundQuarantine` 를 등록하면**: 처리에 실패한 이벤트가 생긴 지 기준 시간이 지났으면(재전송으로도 안 풀렸으면) 그 이벤트
+하나만 `store` 에 넘기고 실패로 세지 않는다 — 다른 실패가 없으면 200.
+
+| 경로 | 기준(`afterMs`) 기본값 | 이유 |
+|---|---|---|
+| WhatsApp Cloud API | 1시간 | Meta 가 최대 7일 재전송한 뒤 버린다. 잠깐의 장애(배포 · DB 순단)는 재전송으로 넘긴다 |
+| Instagram | 10분 | 전달 실패가 1시간 이어지면 Meta 가 앱의 웹훅 구독을 **해제**한다(Messenger 웹훅 문서) — 그 계정의 DM 이 모두 끊긴다. 1시간에 가깝게 올리지 않는다 |
+
+```typescript
+OmnichannelModule.forRootAsync({
+  useFactory: (quarantine: InboundQuarantineRepository) => ({
+    // ...
+    inboundQuarantine: {
+      // 끝나야(커밋돼야) 200 이 된다. 던지면 격리하지 않은 것으로 보고 500.
+      store: (item) => quarantine.upsert(item), // source + externalId 로 덮어쓰기
+      // afterMs: { whatsappCloud: 60 * 60_000, instagram: 10 * 60_000 },
+    },
+  }),
+});
+
+// 원인을 고친 배포 뒤(스크립트 · 관리 화면):
+for (const row of await quarantine.pending()) {
+  try {
+    await webhookService.replayQuarantinedEvent({ source: row.source, payload: row.payload });
+    await quarantine.markReplayed(row.id);
+  } catch (error) {
+    // 다시 실패 — 격리 행을 남긴다(replay 는 다시 격리하지 않고 던진다)
+  }
+}
+```
+
+- `QuarantinedInboundEvent`: `source`(`whatsapp_cloud` · `instagram`) · `kind`(`message` · `status_update` · `reaction` · `template`)
+  · `externalId`(wamid · Instagram mid · 템플릿 id) · `occurredAt` · `quarantinedAt` · `ageMs` · `error`(숫자열 가림) ·
+  `payload`(**그 이벤트 하나만 담은 원래 모양의 웹훅 본문**).
+- **`payload` 에 고객 원문(번호 · 본문)이 있다** — 호스트 DB 에만 두고 로그 · 알림에 싣지 않는다. 다 되살린 행은 지운다.
+- **알람**: 격리하면 고정 표식 `inbound_event_quarantined`(`INBOUND_QUARANTINE_LOG_MARKER`)로 ERROR 로그를 남긴다
+  (`source=… kind=… id=…끝 8자리 ageMin=…`). 호스트 로그 메트릭 필터를 이 문자열로 건다.
+- **격리하지 않는 경우**: 기준보다 젊다 · 이벤트 시각(Meta `timestamp`)이 없다(나이를 모른다) · `store` 가 던졌다 → 지금처럼 500.
+- **되살리기**(`replayQuarantinedEvent`)는 다시 격리하지 않고 실패를 던진다. 이미 처리된 메시지는 메시지 id 로 건너뛰고,
+  수신 훅이 실패했던 메시지는 훅만 다시 부른다(`isRetry: true`) — 같은 행을 두 번 되살려도 안전하다.
+- 묶인 요청은 이벤트 수만큼 응답이 늦어진다(순서대로 처리 — 같은 고객의 대화가 둘로 갈리지 않게). Instagram 첫 메시지의
+  프로필 조회(최대 5초 × 2)도 응답 경로 위에 있다.
+
 ### Instagram DM (Meta)
 
 Meta의 Instagram Messaging API를 사용합니다.

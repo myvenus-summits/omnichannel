@@ -606,3 +606,78 @@ describe('InstagramAdapter', () => {
     });
   });
 });
+
+describe('InstagramAdapter.parseWebhookEvents — 묶인 요청 (AXRND-188 3차 ③)', () => {
+  const adapter = new InstagramAdapter({
+    meta: { accessToken: 't', appSecret: 's', webhookVerifyToken: 'v', pageId: 'PAGE123', instagramBusinessAccountId: 'IG_BIZ_123' },
+  } as OmnichannelModuleOptions);
+
+  const dm = (mid: string, sender: string, timestamp = 1706608800000) => ({
+    sender: { id: sender },
+    recipient: { id: 'IG_BIZ_123' },
+    timestamp,
+    message: { mid, text: `hi ${mid}` },
+  });
+
+  const batch = {
+    object: 'instagram',
+    entry: [
+      { id: 'IG_BIZ_123', time: 1706608800100, messaging: [dm('m_1', 'USER1'), dm('m_2', 'USER2', 1706608801000)] },
+      { id: 'IG_BIZ_123', time: 1706608800200, messaging: [dm('m_3', 'USER3', 1706608802000)] },
+    ],
+  };
+
+  it('한 요청의 entry · messaging 을 전부 순서대로 돌려준다 — 예전 parseWebhookPayload 는 첫 건만 읽었다', () => {
+    const { events } = adapter.parseWebhookEvents(batch);
+    expect(events.map((e) => e.event.message?.channelMessageId)).toEqual(['m_1', 'm_2', 'm_3']);
+    expect(adapter.parseWebhookPayload(batch)?.message?.channelMessageId).toBe('m_1');
+  });
+
+  it('시각은 밀리초 timestamp 그대로', () => {
+    const { events } = adapter.parseWebhookEvents(batch);
+    expect(events[1].occurredAt).toEqual(new Date(1706608801000));
+  });
+
+  it('source 는 그 이벤트 하나만 담은 같은 모양 — 다시 읽으면 같은 이벤트가 나온다', () => {
+    const { events } = adapter.parseWebhookEvents(batch);
+    const source = events[1].source as { entry: Array<{ id: string; time: number; messaging: unknown[] }> };
+    expect(source.entry).toHaveLength(1);
+    expect(source.entry[0].id).toBe('IG_BIZ_123');
+    expect(source.entry[0].time).toBe(1706608800100);
+    expect(source.entry[0].messaging).toEqual([dm('m_2', 'USER2', 1706608801000)]);
+    const again = adapter.parseWebhookEvents(source).events;
+    expect(again).toHaveLength(1);
+    expect(again[0].event).toEqual(events[1].event);
+  });
+
+  it('한 이벤트를 읽다 터지면 그 이벤트만 건너뛰고 나머지는 돌려준다', () => {
+    const broken = { message: { mid: 'm_bad', text: 'no sender' }, timestamp: 1706608800000 };
+    const { events } = adapter.parseWebhookEvents({
+      object: 'instagram',
+      entry: [{ id: 'IG_BIZ_123', time: 1, messaging: [dm('m_1', 'USER1'), broken, dm('m_3', 'USER3')] }],
+    });
+    expect(events.map((e) => e.event.message?.channelMessageId)).toEqual(['m_1', 'm_3']);
+  });
+
+  it('API 로 보낸 echo 는 지금처럼 건너뛴다', () => {
+    const echo = { ...dm('m_echo', 'IG_BIZ_123'), message: { mid: 'm_echo', text: 'x', is_echo: true, app_id: 123 } };
+    expect(adapter.parseWebhookEvents({ object: 'instagram', entry: [{ id: 'IG_BIZ_123', time: 1, messaging: [echo] }] }).events).toEqual([]);
+  });
+
+  it.each([
+    ['Instagram 이 아니다', { object: 'page', entry: [] }],
+    ['entry 가 배열이 아니다', { object: 'instagram', entry: null }],
+    ['null', null],
+    ['messaging 이 비었다', { object: 'instagram', entry: [{ id: 'X', time: 1, messaging: [] }] }],
+  ])('%s → 빈 목록', (_name, payload) => {
+    expect(adapter.parseWebhookEvents(payload).events).toEqual([]);
+  });
+
+  it('timestamp 가 없으면 occurredAt 은 null', () => {
+    const { events } = adapter.parseWebhookEvents({
+      object: 'instagram',
+      entry: [{ id: 'IG_BIZ_123', time: 1, messaging: [{ ...dm('m_1', 'USER1'), timestamp: undefined }] }],
+    });
+    expect(events[0].occurredAt).toBeNull();
+  });
+});

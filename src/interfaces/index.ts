@@ -7,3 +7,4 @@ export * from './repository.interface';
 export * from './message-template.interface';
 export * from './storage.interface';
 export * from './master-template.interface';
+export * from './inbound-quarantine.interface';

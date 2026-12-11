@@ -161,7 +161,7 @@ const onlyStatus = (payload: unknown): TemplateStatusHookEvent => {
   expect(events).toEqual([]);
   expect(skipped).toEqual([]);
   expect(templateEvents).toHaveLength(1);
-  return templateEvents[0] as TemplateStatusHookEvent;
+  return templateEvents[0].event as TemplateStatusHookEvent;
 };
 
 describe('템플릿 웹훅 파싱 — 문서 예시 그대로', () => {
@@ -195,7 +195,7 @@ describe('템플릿 웹훅 파싱 — 문서 예시 그대로', () => {
 
   it('카테고리 예고: 지금 값(new_category)과 바뀔 값(correct_category)을 이름이 헷갈리지 않게 푼다', () => {
     const { templateEvents } = parseWhatsAppCloudWebhook(DOC_CATEGORY_IMPENDING);
-    expect(templateEvents).toEqual<TemplateCategoryHookEvent[]>([
+    expect(templateEvents.map((t) => t.event)).toEqual<TemplateCategoryHookEvent[]>([
       {
         provider: 'meta_cloud',
         type: 'category',
@@ -214,7 +214,7 @@ describe('템플릿 웹훅 파싱 — 문서 예시 그대로', () => {
   });
 
   it('카테고리 확정: 이전 → 바뀐 값', () => {
-    const event = parseWhatsAppCloudWebhook(DOC_CATEGORY_CHANGED).templateEvents[0] as TemplateCategoryHookEvent;
+    const event = parseWhatsAppCloudWebhook(DOC_CATEGORY_CHANGED).templateEvents[0].event as TemplateCategoryHookEvent;
     expect(event.phase).toBe('changed');
     expect(event.previousCategory).toBe('UTILITY');
     expect(event.category).toBe('MARKETING');
@@ -223,7 +223,7 @@ describe('템플릿 웹훅 파싱 — 문서 예시 그대로', () => {
   });
 
   it('품질: 이전 · 새 점수', () => {
-    const event = parseWhatsAppCloudWebhook(DOC_QUALITY).templateEvents[0] as TemplateQualityHookEvent;
+    const event = parseWhatsAppCloudWebhook(DOC_QUALITY).templateEvents[0].event as TemplateQualityHookEvent;
     expect(event).toMatchObject({
       type: 'quality',
       quality: 'YELLOW',
@@ -350,7 +350,7 @@ describe('템플릿 웹훅 파싱 — 경계 · 이상 입력', () => {
     const { events, templateEvents, skipped } = parseWhatsAppCloudWebhook(payload);
     expect(skipped).toEqual([]);
     expect(events).toHaveLength(1);
-    expect(templateEvents.map((e) => [e.type, e.messagingAccountId])).toEqual([
+    expect(templateEvents.map(({ event: e }) => [e.type, e.messagingAccountId])).toEqual([
       ['status', '102290129340398'],
       ['quality', '999000111222333'],
     ]);

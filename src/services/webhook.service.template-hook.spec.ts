@@ -179,15 +179,15 @@ describe('WebhookService — 템플릿 웹훅 훅 (AXRND-188 3차 ②)', () => {
   });
 
   describe('실패 · 재전송', () => {
-    it('훅이 실패하면 던져서(500) Meta 재전송을 타고, 뒤의 템플릿 이벤트는 이번엔 부르지 않는다', async () => {
+    it('훅이 실패하면 던져서(500) Meta 재전송을 탄다 — 뒤의 템플릿 이벤트는 계속 부른다(3차 ③)', async () => {
       onTemplateEvent.mockRejectedValueOnce(new Error('db down'));
       await expect(
         service.handleWhatsAppCloudWebhook(payloadOf(statusChange('first'), statusChange('second'))),
       ).rejects.toThrow('db down');
 
-      expect(onTemplateEvent).toHaveBeenCalledTimes(1);
+      expect(onTemplateEvent.mock.calls.map((c) => c[0].templateName)).toEqual(['first', 'second']);
       const logged = errorSpy.mock.calls.map((c) => String(c[0])).join('\n');
-      expect(logged).toContain('Template hook failed for status first/en-US');
+      expect(logged).toContain('template status first/en-US');
       expect(logged).toContain('재전송');
     });
 

@@ -22,6 +22,7 @@ import type { IConversation } from './conversation.interface';
 import type { IMessage } from './message.interface';
 import type { WhatsAppCloudTemplate } from '../providers/whatsapp-cloud/send';
 import type { TemplateHookEvent } from '../providers/whatsapp-cloud/template-events';
+import type { InboundQuarantineOptions } from './inbound-quarantine.interface';
 import type { IArchivedConversationRepository } from '../services/archive.service';
 import type {
   IMasterTemplateRepository,
@@ -357,6 +358,21 @@ export interface OmnichannelModuleOptions {
    * @since 1.15.0
    */
   onTemplateEvent?: (event: TemplateHookEvent) => Promise<void> | void;
+
+  /**
+   * 수신 영구 실패 격리(AXRND-188 3차 ③) — WhatsApp Cloud API · Instagram 웹훅.
+   *
+   * 한 요청의 이벤트는 하나가 실패해도 나머지를 계속 처리하고, 실패가 있으면 500 으로 끝내 Meta 재전송을
+   * 기다린다(이건 이 옵션과 무관하게 늘 그렇다). 이 옵션이 있으면, 실패한 이벤트가 생긴 지 `afterMs` 가
+   * 지났을 때 그 이벤트 하나만 `store` 에 넘기고 실패로 세지 않는다 — 다른 실패가 없으면 200.
+   * 고정 표식 `inbound_event_quarantined` 로 ERROR 로그를 남긴다(알람). 원인을 고친 뒤
+   * `WebhookService.replayQuarantinedEvent` 로 되살린다.
+   *
+   * 없으면 동작은 1.15.0 과 같다(실패는 계속 500 → 재전송). Instagram 은 실패가 1시간 이어지면 Meta 가
+   * 웹훅 구독을 해제하므로 Instagram 을 받는 호스트는 등록을 권한다.
+   * @since 1.16.0
+   */
+  inboundQuarantine?: InboundQuarantineOptions;
 
   /**
    * 수신 미디어 URL을 변환하는 훅 (예: Twilio URL → S3 업로드)

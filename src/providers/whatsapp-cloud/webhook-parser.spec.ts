@@ -396,3 +396,75 @@ describe('toWhatsAppAddress · isWhatsAppCloudPayload', () => {
     expect(isWhatsAppCloudPayload(undefined)).toBe(false);
   });
 });
+
+describe('parseWhatsAppCloudWebhook — 이벤트 하나짜리 본문 · 시각 (AXRND-188 3차 ③)', () => {
+  const two = payloadOf({
+    contacts: [
+      { profile: { name: 'First' }, wa_id: CUSTOMER },
+      { profile: { name: 'Second' }, wa_id: OTHER_CUSTOMER },
+    ],
+    messages: [
+      { from: CUSTOMER, id: 'wamid.A', timestamp: '1765332000', type: 'text', text: { body: 'a' } },
+      { from: OTHER_CUSTOMER, id: 'wamid.B', timestamp: '1765332060', type: 'text', text: { body: 'b' } },
+    ],
+    statuses: [{ id: 'wamid.OUT', status: 'delivered', timestamp: '1765332120', recipient_id: CUSTOMER }],
+  });
+
+  it('시각은 초 단위 timestamp', () => {
+    const { events } = parseWhatsAppCloudWebhook(two);
+    expect(events.map((e) => e.occurredAt)).toEqual([
+      new Date(1765332000 * 1000),
+      new Date(1765332060 * 1000),
+      new Date(1765332120 * 1000),
+    ]);
+  });
+
+  it('메시지 본문은 그 메시지와 그 고객의 contacts 만 — 다른 고객 이름 · 형제 메시지 · 상태는 빠진다', () => {
+    const { events } = parseWhatsAppCloudWebhook(two);
+    const value = (events[1].source as { entry: Array<{ changes: Array<{ field: string; value: Record<string, unknown> }> }> })
+      .entry[0].changes[0];
+    expect(value.field).toBe('messages');
+    expect(value.value.messaging_product).toBe('whatsapp');
+    expect(value.value.metadata).toEqual({ display_phone_number: BUSINESS, phone_number_id: PHONE_NUMBER_ID });
+    expect(value.value.contacts).toEqual([{ profile: { name: 'Second' }, wa_id: OTHER_CUSTOMER }]);
+    expect((value.value.messages as unknown[]).length).toBe(1);
+    expect(value.value.statuses).toBeUndefined();
+  });
+
+  it('각 본문을 다시 읽으면 같은 이벤트 하나가 나온다(메시지 · 상태)', () => {
+    const { events } = parseWhatsAppCloudWebhook(two);
+    for (const original of events) {
+      const again = parseWhatsAppCloudWebhook(original.source);
+      expect(again.skipped).toEqual([]);
+      expect(again.events).toHaveLength(1);
+      expect(again.events[0].event).toEqual(original.event);
+      expect(again.events[0].occurredAt).toEqual(original.occurredAt);
+    }
+  });
+
+  it('템플릿 웹훅 본문도 다시 읽으면 같은 이벤트', () => {
+    const payload = {
+      object: 'whatsapp_business_account',
+      entry: [
+        {
+          id: '102290129340398',
+          time: 1751247548,
+          changes: [
+            { field: 'message_template_quality_update', value: { new_quality_score: 'RED', message_template_id: 1, message_template_name: 'a', message_template_language: 'en' } },
+            { field: 'message_template_status_update', value: { event: 'PAUSED', message_template_id: 2, message_template_name: 'b', message_template_language: 'en' } },
+          ],
+        },
+      ],
+    };
+    const { templateEvents } = parseWhatsAppCloudWebhook(payload);
+    expect(templateEvents).toHaveLength(2);
+    const again = parseWhatsAppCloudWebhook(templateEvents[1].source).templateEvents;
+    expect(again.map((t) => t.event)).toEqual([templateEvents[1].event]);
+  });
+
+  it('timestamp 가 없거나 이상하면 occurredAt 은 null(메시지 시각은 지금처럼 수신 시각으로)', () => {
+    const { events } = parseWhatsAppCloudWebhook(inbound({ type: 'text', text: { body: 'x' }, timestamp: 'abc' }));
+    expect(events[0].occurredAt).toBeNull();
+    expect(events[0].event.message?.timestamp).toBeInstanceOf(Date);
+  });
+});

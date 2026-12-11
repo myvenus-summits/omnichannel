@@ -25,12 +25,13 @@ function parseWhatsAppCloudWebhook(payload) {
     for (const entry of arrayOf(payload.entry)) {
         for (const change of arrayOf(entry.changes)) {
             const { field, value } = (change ?? {});
+            const entryContext = (entry ?? {});
             if ((0, template_events_1.isTemplateWebhookField)(field)) {
-                const parsed = (0, template_events_1.parseTemplateChange)(field, value, (entry ?? {}));
+                const parsed = (0, template_events_1.parseTemplateChange)(field, value, entryContext);
                 if ('skip' in parsed)
                     result.skipped.push({ reason: parsed.skip, field });
                 else
-                    result.templateEvents.push(parsed.event);
+                    result.templateEvents.push({ event: parsed.event, source: singleChangePayload(entryContext, field, value) });
                 continue;
             }
             // 라우팅(standby · messaging_handovers) · 계정 웹훅은 아직 범위가 아니다.
@@ -40,28 +41,55 @@ function parseWhatsAppCloudWebhook(payload) {
             }
             if (typeof value !== 'object' || value === null)
                 continue;
-            parseMessagesValue(value, result);
+            parseMessagesValue(value, entryContext, result);
         }
     }
     return result;
 }
-function parseMessagesValue(value, result) {
+/** 변경 하나만 담은 웹훅 본문(원래 요청과 같은 모양). */
+function singleChangePayload(entry, field, value) {
+    return {
+        object: 'whatsapp_business_account',
+        entry: [
+            {
+                ...(entry.id !== undefined ? { id: entry.id } : {}),
+                ...(entry.time !== undefined ? { time: entry.time } : {}),
+                changes: [{ field, value }],
+            },
+        ],
+    };
+}
+function parseMessagesValue(value, entry, result) {
     const phoneNumberId = typeof value.metadata?.phone_number_id === 'string' ? value.metadata.phone_number_id : null;
     const businessAddress = toWhatsAppAddress(value.metadata?.display_phone_number);
     const names = contactNamesOf(value.contacts);
+    // 이벤트 하나만 담은 본문의 공통 부분 — 메시지 · 상태 배열과 고객 이름 목록은 이벤트마다 다시 넣는다.
+    const { messages: _messages, statuses: _statuses, contacts: _contacts, ...shared } = value;
+    const sourceOf = (part) => singleChangePayload(entry, 'messages', { ...shared, ...part });
     for (const raw of arrayOf(value.messages)) {
         const parsed = parseInbound(raw, businessAddress, phoneNumberId, names);
         if ('skip' in parsed) {
             result.skipped.push(parsed.skip);
         }
         else {
-            result.events.push({ event: parsed.event, phoneNumberId });
+            const contact = contactOf(value.contacts, raw.from);
+            result.events.push({
+                event: parsed.event,
+                phoneNumberId,
+                occurredAt: epochSecondsToDate(raw.timestamp),
+                source: sourceOf({ ...(contact ? { contacts: [contact] } : {}), messages: [raw] }),
+            });
         }
     }
     for (const raw of arrayOf(value.statuses)) {
         const event = parseStatus(raw);
         if (event) {
-            result.events.push({ event, phoneNumberId });
+            result.events.push({
+                event,
+                phoneNumberId,
+                occurredAt: epochSecondsToDate(raw.timestamp),
+                source: sourceOf({ statuses: [raw] }),
+            });
         }
         else {
             result.skipped.push({ reason: '읽을 수 없는 상태', messageType: statusName(raw) });
@@ -278,6 +306,13 @@ function referralOf(raw) {
  * 발신자 이름은 메시지 항목이 아니라 같은 `value` 의 `contacts[]` 에 온다. `wa_id` 로 짝짓는다 — 배열
  * 위치로 짝지으면 틀린 이름이 저장되고, 대화 이름은 한번 채우면 덮지 않으므로 영구히 남는다.
  */
+/** 메시지를 보낸 고객의 `contacts[]` 항목(`wa_id` 로 짝짓는다). 없으면 null. */
+function contactOf(contacts, from) {
+    const address = toWhatsAppAddress(from);
+    if (!address)
+        return null;
+    return arrayOf(contacts).find((c) => toWhatsAppAddress(c?.wa_id) === address) ?? null;
+}
 function contactNamesOf(contacts) {
     const names = new Map();
     for (const contact of arrayOf(contacts)) {
