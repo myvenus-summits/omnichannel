@@ -66,8 +66,12 @@ let WhatsAppCloudAdapter = WhatsAppCloudAdapter_1 = class WhatsAppCloudAdapter {
             return { success: false, error: '템플릿 이름 · 언어가 비어 있다' };
         }
         const payload = (0, whatsapp_cloud_1.buildTemplatePayload)(recipient, template, variables, this.envelopeOf(undefined, credentials));
+        // 마케팅 템플릿은 Marketing Messages API 로(옵션을 켠 호스트만). 온보딩 전 계정은 Meta 가 Cloud API 로 돌린다.
+        const marketing = this.defaults.marketingMessages === true && (0, whatsapp_cloud_1.isMarketingTemplate)(template);
+        const route = marketing ? 'marketing_messages' : 'messages';
         // 변수 값(고객 이름 · 예약 시각)은 로그에 남기지 않는다 — 템플릿 이름 · 키만.
-        return this.post(payload, credentials, `template ${template.name}/${template.language}`);
+        // Meta 는 상태 웹훅에서 경로를 가르려면 메시지 id 마다 보낸 경로를 남기라고 한다 — 라벨에 싣는다.
+        return this.post(marketing ? { ...payload, product_policy: 'CLOUD_API_FALLBACK' } : payload, credentials, `template ${template.name}/${template.language} via ${route}`, route);
     }
     /**
      * `ChannelAdapter` 규약용 — 첫 이벤트만 돌려준다. 한 요청에 메시지 · 상태가 여럿 실려 오므로 수신
@@ -115,12 +119,12 @@ let WhatsAppCloudAdapter = WhatsAppCloudAdapter_1 = class WhatsAppCloudAdapter {
             ...(messagingAccountId ? { messagingAccountId } : {}),
         };
     }
-    async post(payload, credentials, label) {
+    async post(payload, credentials, label, route = 'messages') {
         const config = this.configOf(credentials);
         if (!config.accessToken || !config.phoneNumberId) {
             return { success: false, error: 'WhatsApp Cloud API accessToken 또는 phoneNumberId 가 설정되지 않았다' };
         }
-        const response = await (0, whatsapp_cloud_1.callGraph)(`${(0, whatsapp_cloud_1.graphRoot)(config.graphApiVersion)}/${encodeURIComponent(config.phoneNumberId)}/messages`, { method: 'POST', accessToken: config.accessToken, body: payload });
+        const response = await (0, whatsapp_cloud_1.callGraph)(`${(0, whatsapp_cloud_1.graphRoot)(config.graphApiVersion)}/${encodeURIComponent(config.phoneNumberId)}/${route}`, { method: 'POST', accessToken: config.accessToken, body: payload });
         if (!response.ok) {
             const error = (0, whatsapp_cloud_1.formatGraphError)(response.error);
             this.logger.error(`Cloud API ${label} 발송 실패: ${error}`);

@@ -89,6 +89,16 @@ export interface WhatsAppCloudConfig {
   appId?: string;
   /** @default 'v21.0' */
   graphApiVersion?: string;
+  /**
+   * 마케팅 템플릿을 Marketing Messages API(`POST /{phone_number_id}/marketing_messages`)로 보낸다. 앱 단위.
+   * 카테고리가 `MARKETING` 인 템플릿(`WhatsAppCloudTemplate.category`)만 해당하고, utility · authentication 과
+   * 카테고리를 모르는 템플릿은 `/messages` 그대로다 — `/marketing_messages` 는 마케팅 템플릿만 받는다.
+   * `product_policy: CLOUD_API_FALLBACK` 을 싣는다: 메시징 계정이 MM API 온보딩 전이면 Meta 가 Cloud API 로
+   * 보낸다(Meta 'Send marketing messages' 문서). 응답 · 상태 웹훅 모양은 `/messages` 와 같다(wamid).
+   * @default false
+   * @since 1.17.0
+   */
+  marketingMessages?: boolean;
 }
 
 /**

@@ -135,6 +135,13 @@ describe('buildCloudTemplateFromTwilioContent', () => {
     });
   });
 
+  it('Meta 템플릿의 category 를 결과에 그대로 싣는다(발송 경로 선택용)', () => {
+    const twilio = content({ types: { 'twilio/text': { body: 'Promo {{1}}' } } });
+    const cloud = { ...meta(NAME, 'id', { components: [{ type: 'BODY', text: 'Promo {{1}}' }] }), category: 'MARKETING' };
+    const result = buildCloudTemplateFromTwilioContent(twilio, cloud, { '1': 'Ani' });
+    expect(result).toMatchObject({ ok: true, template: { name: NAME, category: 'MARKETING' } });
+  });
+
   it('번호가 10 을 넘어도 번호순이 아니라 나온 순서다', () => {
     const twilio = content({ types: { 'twilio/text': { body: '{{10}} lalu {{2}}' } } });
     const cloud = meta(NAME, 'id', { components: [{ type: 'BODY', text: '{{1}} lalu {{2}}' }] });

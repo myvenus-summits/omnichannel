@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.17.0] - 2026-12-11
+
+### Added
+
+- `whatsappCloud.marketingMessages`(기본 꺼짐) — 켜면 카테고리가 `MARKETING` 인 템플릿을 Marketing Messages API(`POST /{phone_number_id}/marketing_messages`)로 보낸다. utility · authentication · 카테고리를 모르는 템플릿은 `/messages` 그대로다(`/marketing_messages` 는 마케팅 템플릿만 받는다 — Meta 'Send marketing messages' 문서). (AXRND-190)
+  - 몸통에 `product_policy: CLOUD_API_FALLBACK` 을 싣는다 — 메시징 계정이 MM API 온보딩 전이면 Meta 가 Cloud API 로 보낸다. 응답(`messages[0].id` = wamid)과 상태 웹훅 모양은 `/messages` 와 같다.
+  - 발송 로그 라벨에 경로(`via marketing_messages` · `via messages`)를 싣는다 — Meta 는 상태 웹훅에서 경로를 가르려면 메시지 id 마다 경로를 남기라고 한다.
+- `WhatsAppCloudTemplate.category` · `CloudTemplateDefinition.category` — `createTwilioMigratedTemplateResolver` · `buildCloudTemplateFromTwilioContent` 결과에 Meta 목록의 카테고리를 싣는다(이미 목록 조회가 읽던 칸). 발송 몸통에는 싣지 않는다.
+
+### 소비처가 알아야 할 것
+
+- 옵션을 켜지 않으면 1.16.0 과 같다.
+- 카테고리는 resolver 목록 캐시(기본 10분) 기준이다. Meta 가 카테고리를 바꾸면 캐시가 지날 때까지 옛 경로로 간다 — 마케팅 → utility 로 바뀐 템플릿을 그사이 `/marketing_messages` 로 보내면 Meta 가 거부한다(실패로 돌아온다, 다시 보내지 않는다).
+- `sendTemplateMessage('cloud:<언어>:<이름>')` 처럼 카테고리 없이 넘긴 템플릿은 늘 `/messages` 다.
+- WhatsApp 관리자에서 'Cloud API 마케팅 끄기'(`disable_marketing_messages_on_cloud_api`)를 켠 계정은 `/messages` 마케팅이 131063 으로 거부된다 — 이 옵션을 켜고 보내야 한다.
+
 ## [1.16.0] - 2026-12-11
 
 ### Added

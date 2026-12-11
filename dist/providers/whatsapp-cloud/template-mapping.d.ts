@@ -28,6 +28,8 @@ export interface CloudTemplateDefinition {
     name: string;
     language: string;
     status?: string;
+    /** `MARKETING` · `UTILITY` · `AUTHENTICATION`. 목록 조회가 `category` 를 읽는다. */
+    category?: string;
     parameter_format?: string;
     components?: CloudTemplateDefinitionComponent[];
 }

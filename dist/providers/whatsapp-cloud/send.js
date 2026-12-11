@@ -3,6 +3,7 @@
  * WhatsApp Cloud API 발송 몸통(`POST /{phone_number_id}/messages`) 만들기 — 순수 함수만 둔다.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.isMarketingTemplate = isMarketingTemplate;
 exports.encodeCloudTemplateId = encodeCloudTemplateId;
 exports.parseCloudTemplateId = parseCloudTemplateId;
 exports.toCloudRecipient = toCloudRecipient;
@@ -10,6 +11,10 @@ exports.bodyComponentsFromVariables = bodyComponentsFromVariables;
 exports.buildTextPayload = buildTextPayload;
 exports.buildMediaPayload = buildMediaPayload;
 exports.buildTemplatePayload = buildTemplatePayload;
+/** Meta 카테고리가 마케팅인가(대소문자 무시). 모르면 false — 마케팅 전용 경로로 보내지 않는다. */
+function isMarketingTemplate(template) {
+    return template.category?.trim().toUpperCase() === 'MARKETING';
+}
 const TEMPLATE_ID_PREFIX = 'cloud:';
 /**
  * 템플릿을 문자열 하나로 넘겨야 하는 자리(`ChannelAdapter.sendTemplateMessage` · 메시지 메타데이터)를

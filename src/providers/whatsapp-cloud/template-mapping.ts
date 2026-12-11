@@ -31,6 +31,8 @@ export interface CloudTemplateDefinition {
   name: string;
   language: string;
   status?: string;
+  /** `MARKETING` · `UTILITY` · `AUTHENTICATION`. 목록 조회가 `category` 를 읽는다. */
+  category?: string;
   parameter_format?: string;
   components?: CloudTemplateDefinitionComponent[];
 }
@@ -280,6 +282,11 @@ export function buildCloudTemplateFromTwilioContent(
 
   return {
     ok: true,
-    template: { name: template.name, language: template.language, components },
+    template: {
+      name: template.name,
+      language: template.language,
+      components,
+      ...(template.category ? { category: template.category } : {}),
+    },
   };
 }
