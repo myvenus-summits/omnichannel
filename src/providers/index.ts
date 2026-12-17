@@ -21,6 +21,12 @@ export {
   type CloudTemplateBuildResult,
 } from './whatsapp-cloud/template-mapping';
 export {
+  cloudDraftFromTwilioTypes,
+  cloudDefinitionFromTwilioTypes,
+  type CloudTemplateDraft,
+  type CloudTemplateDraftResult,
+} from './whatsapp-cloud/template-content';
+export {
   TEMPLATE_WEBHOOK_FIELDS,
   type TemplateHookEvent,
   type TemplateStatusHookEvent,

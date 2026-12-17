@@ -1,6 +1,7 @@
 export { encodeCloudTemplateId, parseCloudTemplateId, type WhatsAppCloudTemplate, type WhatsAppCloudTemplateComponent, } from './whatsapp-cloud/send';
 export { createTwilioMigratedTemplateResolver, type TwilioMigratedTemplateResolverOptions, type TemplateResolverCredentials, type TemplateResolverContext, } from './whatsapp-cloud/template-resolver';
 export { buildCloudTemplateFromTwilioContent, findCloudTemplateForContent, type TwilioContentDefinition, type CloudTemplateDefinition, type CloudTemplateDefinitionComponent, type CloudTemplateMatch, type CloudTemplateBuildResult, } from './whatsapp-cloud/template-mapping';
+export { cloudDraftFromTwilioTypes, cloudDefinitionFromTwilioTypes, type CloudTemplateDraft, type CloudTemplateDraftResult, } from './whatsapp-cloud/template-content';
 export { TEMPLATE_WEBHOOK_FIELDS, type TemplateHookEvent, type TemplateStatusHookEvent, type TemplateCategoryHookEvent, type TemplateQualityHookEvent, } from './whatsapp-cloud/template-events';
 export { USER_PREFERENCES_FIELD, type UserPreferenceHookEvent, } from './whatsapp-cloud/user-preference-events';
 export { classifyWhatsAppError, shouldPauseBulkSend, type WhatsAppErrorCategory, } from './whatsapp-error-codes';
