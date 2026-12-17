@@ -1194,6 +1194,11 @@ OmnichannelModule.forRootAsync({
   때 한 번 더 읽는다(방금 만든 템플릿).
 - Twilio 를 닫기(P5) 전에 호스트의 템플릿 참조를 Cloud 이름(`cloud:<언어>:<이름>`)으로 바꾼다 — 이 resolver 는 Twilio
   Content 정의가 있어야 한다.
+- **Cloud 에 직접 만든 템플릿**(`@since 1.19.0`): 호스트 마스터의 `types` 를 정본으로 둔다. 만들 때
+  `cloudDraftFromTwilioTypes(types, 샘플 변수)` 의 본문 · 예시 · 헤더 이미지를 `createTemplateManager(...).create` 에 넣고,
+  보낼 때 호스트 resolver 가 `cloudDefinitionFromTwilioTypes(types, 이름, 언어, 분류)` 와
+  `buildCloudTemplateFromTwilioContent({ types }, 정의, 변수)` 로 인자를 만든다 — 두 함수가 같은 변수 번호 규칙(나온 순서)을
+  써서 Meta 목록을 다시 읽지 않는다. 본문 · 이미지 헤더만 받는다.
 
 #### 수신 · 상태 이벤트 훅
 

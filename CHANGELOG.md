@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.19.0] - 2026-12-17
+
+### Added
+
+- 루트 export `cloudDraftFromTwilioTypes` · `cloudDefinitionFromTwilioTypes` · `CloudTemplateDraft` · `CloudTemplateDraftResult` — 호스트 마스터 템플릿(Twilio Content 모양 `types`)을 Cloud 메시징 계정에 **직접** 만들고 보낼 때 쓰는 값 변환. MD(AXRND-190) 호스트 코드를 옮겼다 — MV(AXRND-189)가 같이 쓴다.
+  - `cloudDraftFromTwilioTypes(types, 샘플 변수)` → `TemplateManager.create` 에 넣을 본문 · 예시 · 헤더 이미지. 변수는 본문에 나온 순서 1..n 으로 다시 매긴다(Twilio 가 Meta 에 올리던 규칙과 같다).
+  - `cloudDefinitionFromTwilioTypes(types, 이름, 언어, 분류?)` → 보낼 때의 `CloudTemplateDefinition`. `buildCloudTemplateFromTwilioContent({ types }, 정의, 변수)` 로 발송 인자를 만든다 — Meta 목록을 다시 읽지 않는다.
+  - 지원: `twilio/text` · `twilio/media`(이미지 헤더, 주소는 상수 · 변수 자리 둘 다). 그 밖의 종류는 사유와 함께 거절(`ok: false` · `null`).
+
+### 소비처가 알아야 할 것
+
+- 새 함수만 더했다. 쓰지 않으면 1.18.0 과 같다.
+
 ## [1.18.0] - 2026-12-11
 
 ### Added
