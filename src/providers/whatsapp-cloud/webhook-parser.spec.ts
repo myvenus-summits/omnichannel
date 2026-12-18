@@ -300,6 +300,62 @@ describe('parseWhatsAppCloudWebhook — 상태', () => {
     });
   });
 
+  describe('biz_opaque_callback_data (AXRND-506)', () => {
+    /** 12-18 실측 상태 항목의 키 모양(MM API 발송 · sent). 값은 가짜. */
+    const measuredSent = (extra: Record<string, unknown>) => ({
+      id: 'wamid.OUT1',
+      status: 'sent',
+      timestamp: '1765332005',
+      recipient_id: CUSTOMER,
+      recipient_user_id: 'ID.1234567890',
+      pricing: { billable: true, pricing_model: 'PMP', category: 'marketing_lite', type: 'regular' },
+      ...extra,
+    });
+
+    it('보낼 때 실은 값을 그대로 싣는다 — 다듬지 않는다(앞뒤 공백 · 유니코드 포함)', () => {
+      const { events } = parseWhatsAppCloudWebhook(
+        payloadOf({
+          statuses: [
+            measuredSent({ biz_opaque_callback_data: 'mvbc:production:12:3456' }),
+            measuredSent({ id: 'wamid.OUT2', biz_opaque_callback_data: ' 한글·값 ' }),
+          ],
+        }),
+      );
+      expect(events.map((e) => e.event.status)).toEqual([
+        { messageId: 'wamid.OUT1', status: 'sent', bizOpaqueCallbackData: 'mvbc:production:12:3456' },
+        { messageId: 'wamid.OUT2', status: 'sent', bizOpaqueCallbackData: ' 한글·값 ' },
+      ]);
+    });
+
+    it('failed 상태에 실려 와도 오류와 함께 싣는다', () => {
+      const { events } = parseWhatsAppCloudWebhook(
+        payloadOf({
+          statuses: [
+            {
+              id: 'wamid.OUT1',
+              status: 'failed',
+              recipient_id: CUSTOMER,
+              errors: [{ code: 131026, title: 'Message undeliverable' }],
+              biz_opaque_callback_data: 'a',
+            },
+          ],
+        }),
+      );
+      expect(events[0].event.status).toMatchObject({ errorCode: 131026, bizOpaqueCallbackData: 'a' });
+    });
+
+    it.each([
+      ['없음', {}],
+      ['빈 문자열', { biz_opaque_callback_data: '' }],
+      ['null', { biz_opaque_callback_data: null }],
+      ['숫자', { biz_opaque_callback_data: 12 }],
+      ['객체', { biz_opaque_callback_data: { id: 1 } }],
+    ])('%s 이면 칸을 만들지 않는다', (_label, extra) => {
+      const { events } = parseWhatsAppCloudWebhook(payloadOf({ statuses: [measuredSent(extra)] }));
+      expect(events[0].event.status).toEqual({ messageId: 'wamid.OUT1', status: 'sent' });
+    });
+  });
+
   it('모르는 상태(deleted 등)는 sent 로 접지 않고 건너뛴다', () => {
     const { events, skipped } = parseWhatsAppCloudWebhook(
       payloadOf({ statuses: [{ id: 'wamid.OUT1', status: 'deleted', recipient_id: CUSTOMER }] }),

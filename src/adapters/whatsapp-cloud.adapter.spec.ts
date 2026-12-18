@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { WhatsAppCloudAdapter } from './whatsapp-cloud.adapter';
 import type { OmnichannelModuleOptions } from '../interfaces';
+import { BIZ_OPAQUE_CALLBACK_DATA_MAX_LENGTH } from '../providers/whatsapp-cloud';
 
 const okSend = (id = 'wamid.OUT1') =>
   new Response(JSON.stringify({ messaging_product: 'whatsapp', contacts: [{ input: '1', wa_id: '1' }], messages: [{ id }] }), {
@@ -184,6 +185,72 @@ describe('WhatsAppCloudAdapter', () => {
       const adapter = new WhatsAppCloudAdapter(moduleOptions);
       await expect(adapter.sendTemplate('1', { name: '', language: 'id' }, {}, channel)).resolves.toMatchObject({ success: false });
       expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('bizOpaqueCallbackData (AXRND-506)', () => {
+    const template = { name: 'booking_reminder', language: 'id' };
+
+    it('몸통 최상위에 biz_opaque_callback_data 로 싣는다', async () => {
+      fetchSpy.mockResolvedValueOnce(okSend('wamid.O1'));
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+
+      const result = await adapter.sendTemplate('1', template, {}, channel, {
+        bizOpaqueCallbackData: 'mvbc:production:12:3456',
+      });
+
+      expect(result).toEqual({ success: true, channelMessageId: 'wamid.O1' });
+      expect(sentBody()).toMatchObject({ type: 'template', biz_opaque_callback_data: 'mvbc:production:12:3456' });
+      expect(sentBody().template).not.toHaveProperty('biz_opaque_callback_data');
+    });
+
+    it('MM API 경로(/marketing_messages)에도 싣는다 — product_policy 와 함께', async () => {
+      fetchSpy.mockResolvedValueOnce(okSend());
+      const adapter = new WhatsAppCloudAdapter({
+        whatsappCloud: { ...moduleOptions.whatsappCloud, marketingMessages: true },
+      } as OmnichannelModuleOptions);
+
+      await adapter.sendTemplate('1', { ...template, category: 'MARKETING' }, {}, channel, {
+        bizOpaqueCallbackData: 'x',
+      });
+
+      expect(String(fetchSpy.mock.calls[0][0])).toMatch(/\/marketing_messages$/);
+      expect(sentBody()).toMatchObject({ product_policy: 'CLOUD_API_FALLBACK', biz_opaque_callback_data: 'x' });
+    });
+
+    it.each([
+      ['옵션 없음', undefined],
+      ['빈 객체', {}],
+      ['빈 문자열', { bizOpaqueCallbackData: '' }],
+    ])('%s 이면 칸을 싣지 않는다(1.19.0 과 같은 몸통)', async (_label, options) => {
+      fetchSpy.mockResolvedValueOnce(okSend());
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+      await adapter.sendTemplate('1', template, {}, channel, options);
+      expect(sentBody()).not.toHaveProperty('biz_opaque_callback_data');
+    });
+
+    it('512자는 보내고, 513자는 Graph 를 부르지 않고 실패로 돌려준다', async () => {
+      fetchSpy.mockResolvedValueOnce(okSend());
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+
+      const atLimit = await adapter.sendTemplate('1', template, {}, channel, {
+        bizOpaqueCallbackData: 'a'.repeat(BIZ_OPAQUE_CALLBACK_DATA_MAX_LENGTH),
+      });
+      const over = await adapter.sendTemplate('1', template, {}, channel, {
+        bizOpaqueCallbackData: 'a'.repeat(BIZ_OPAQUE_CALLBACK_DATA_MAX_LENGTH + 1),
+      });
+
+      expect(atLimit.success).toBe(true);
+      expect(over).toMatchObject({ success: false });
+      expect(over.error).toContain('512');
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('sendTemplateMessage(규약 경로)는 opaque 를 싣지 않는다', async () => {
+      fetchSpy.mockResolvedValueOnce(okSend());
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+      await adapter.sendTemplateMessage('1', 'cloud:id:booking_reminder', {}, channel);
+      expect(sentBody()).not.toHaveProperty('biz_opaque_callback_data');
     });
   });
 

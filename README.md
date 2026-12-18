@@ -1208,7 +1208,7 @@ body 를 호스트가 따로 읽지 않는다.
 | 옵션 | 언제 | 넘기는 것 |
 |---|---|---|
 | `onInboundMessage(event)` | 수신 메시지를 **저장한 뒤**(화면 알림까지 끝난 뒤) | `channel` · `provider` · `channelConfigId` · `clinicId` · `tenantContext` · `businessIdentifier` · `contactIdentifier` · `text` · `buttonPayload` · `buttonText` · 저장된 `message` · `conversation` · `isNewConversation` · `isRetry` |
-| `onMessageStatus(event)` | 상태를 반영한 뒤(역행이라 건너뛴 상태는 안 부른다) | `channel` · `provider` · `messageId` · `status` · `errorCode` · `errorMessage` · `errorCategory`(`classifyWhatsAppError`) · `message`(없으면 null) · `businessIdentifier` · `contactIdentifier` |
+| `onMessageStatus(event)` | 상태를 반영한 뒤(역행이라 건너뛴 상태는 안 부른다) | `channel` · `provider` · `messageId` · `status` · `errorCode` · `errorMessage` · `errorCategory`(`classifyWhatsAppError`) · `message`(없으면 null) · `businessIdentifier` · `contactIdentifier` · `bizOpaqueCallbackData`(Cloud API 로 보낼 때 실은 값, 없으면 null — 1.20.0) |
 
 - 그 번호의 `whatsappProvider` 경로로 와서 저장된 수신만 부른다. 병행 기간에 다른 경로로 온 같은 메시지는 저장도 훅도 없다.
 - **실패하면**: Cloud API · Instagram 은 웹훅이 500 으로 끝나 Meta 가 다시 보낸다. 다시 온 메시지는 저장을 건너뛰고
@@ -1218,6 +1218,10 @@ body 를 호스트가 따로 읽지 않는다.
 - 그래서 같은 메시지 · 상태로 **두 번 이상 불릴 수 있다 — 멱등이어야 한다**.
 - 웹훅 응답이 훅을 기다린다. 발송 · 외부 호출처럼 오래 걸리는 일은 큐로 넘긴다. 상태 콜백은 발송량의 몇 배로 오므로
   필요 없는 상태는 맨 앞에서 거른다.
+- `bizOpaqueCallbackData`(`@since 1.20.0`, AXRND-506): `WhatsAppCloudAdapter.sendTemplate(to, 템플릿, 변수, 자격증명,
+  { bizOpaqueCallbackData })` 로 실은 값이 Cloud 상태(`sent` · `delivered` · `read` 실측 — MM API 포함)에 그대로 돌아온다.
+  발송 응답을 받기 전에 끊긴 메시지를 원장 행과 다시 잇는 데 쓴다. 512자를 넘으면 보내지 않는다. **그 WABA 의 `messages` 를
+  구독한 앱은 모두 받는다** — 개인정보를 싣지 말고, 다른 환경 · 앱이 보낸 값이 올 수 있으니 자기 값인지 가린다(환경 · 종류 접두).
 
 **Twilio 라우트 미들웨어에서 옮기는 순서**(이전 기간 두 번 처리 막기):
 

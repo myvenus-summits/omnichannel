@@ -3,6 +3,7 @@
  * WhatsApp Cloud API 발송 몸통(`POST /{phone_number_id}/messages`) 만들기 — 순수 함수만 둔다.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.BIZ_OPAQUE_CALLBACK_DATA_MAX_LENGTH = void 0;
 exports.isMarketingTemplate = isMarketingTemplate;
 exports.encodeCloudTemplateId = encodeCloudTemplateId;
 exports.parseCloudTemplateId = parseCloudTemplateId;
@@ -55,6 +56,11 @@ function bodyComponentsFromVariables(variables) {
         },
     ];
 }
+/**
+ * `biz_opaque_callback_data` 길이 상한 — Meta 메시지 참조 문서 · changelog(256 → 512). 넘기면 어댑터가 보내지
+ * 않고 실패로 돌려준다(AXRND-506).
+ */
+exports.BIZ_OPAQUE_CALLBACK_DATA_MAX_LENGTH = 512;
 function envelope(to, extra) {
     const replyTo = extra.replyToExternalId;
     return {
@@ -64,6 +70,7 @@ function envelope(to, extra) {
         // Twilio 시절 메시지(SM…)에 답장하면 Meta 가 거절한다 — 그때는 답장 표시만 빼고 보낸다.
         ...(replyTo && replyTo.startsWith('wamid.') ? { context: { message_id: replyTo } } : {}),
         ...(extra.messagingAccountId ? { messaging_account_id: extra.messagingAccountId } : {}),
+        ...(extra.bizOpaqueCallbackData ? { biz_opaque_callback_data: extra.bizOpaqueCallbackData } : {}),
     };
 }
 function buildTextPayload(to, text, extra = {}) {

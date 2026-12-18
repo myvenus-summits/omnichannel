@@ -79,11 +79,22 @@ export function bodyComponentsFromVariables(
   ];
 }
 
+/**
+ * `biz_opaque_callback_data` 길이 상한 — Meta 메시지 참조 문서 · changelog(256 → 512). 넘기면 어댑터가 보내지
+ * 않고 실패로 돌려준다(AXRND-506).
+ */
+export const BIZ_OPAQUE_CALLBACK_DATA_MAX_LENGTH = 512;
+
 interface Envelope {
   /** 한 토큰이 같은 번호의 메시징 계정 여럿에 닿을 때 어느 계정으로 보낼지(병행 기간). 미검증 — P2 왕복에서 확인. */
   messagingAccountId?: string;
   /** 고객 메시지에 답장으로 붙일 때. Cloud API 메시지 id(`wamid.`)만 받는다. */
   replyToExternalId?: string;
+  /**
+   * 상태 웹훅(`statuses[].biz_opaque_callback_data`)에 그대로 돌아오는 값(AXRND-506). 빈 값이면 싣지 않는다.
+   * 그 WABA 의 `messages` 를 구독한 앱은 모두 받는다 — 번호 · 이름 같은 개인정보를 싣지 않는다.
+   */
+  bizOpaqueCallbackData?: string;
 }
 
 function envelope(to: string, extra: Envelope): Record<string, unknown> {
@@ -95,6 +106,7 @@ function envelope(to: string, extra: Envelope): Record<string, unknown> {
     // Twilio 시절 메시지(SM…)에 답장하면 Meta 가 거절한다 — 그때는 답장 표시만 빼고 보낸다.
     ...(replyTo && replyTo.startsWith('wamid.') ? { context: { message_id: replyTo } } : {}),
     ...(extra.messagingAccountId ? { messaging_account_id: extra.messagingAccountId } : {}),
+    ...(extra.bizOpaqueCallbackData ? { biz_opaque_callback_data: extra.bizOpaqueCallbackData } : {}),
   };
 }
 

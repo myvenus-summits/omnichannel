@@ -1130,7 +1130,7 @@ export class WebhookService {
   ): Promise<void> {
     if (!event.status) return;
 
-    const { messageId, status, watermark, errorCode, errorMessage } = event.status;
+    const { messageId, status, watermark, errorCode, errorMessage, bizOpaqueCallbackData } = event.status;
 
     // Watermark-based bulk update (Instagram read receipts)
     if (watermark && this.messageRepository.findOutboundBeforeTimestamp) {
@@ -1225,6 +1225,7 @@ export class WebhookService {
         message,
         businessIdentifier: event.channelAccountId ?? null,
         contactIdentifier: event.contactIdentifier || null,
+        bizOpaqueCallbackData: bizOpaqueCallbackData ?? null,
       },
       inboundProvider,
     );

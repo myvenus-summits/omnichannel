@@ -2,6 +2,11 @@ import type { ChannelAdapter, AdapterCredentialsOverride } from './channel.adapt
 import type { ChannelType, InboundMediaRef, MessageContent, NormalizedMessage, NormalizedWebhookEvent, SendMessageResult } from '../types';
 import { type OmnichannelModuleOptions } from '../interfaces';
 import { type CloudWebhookParseResult, type DownloadedMedia, type WhatsAppCloudTemplate } from '../providers/whatsapp-cloud';
+/** `WhatsAppCloudAdapter.sendTemplate` 의 선택 값(AXRND-506). */
+export interface CloudTemplateSendOptions {
+    /** 상태 웹훅에 그대로 돌아오는 값. 빈 값이면 싣지 않는다. 512자 상한. */
+    bizOpaqueCallbackData?: string;
+}
 export declare class WhatsAppCloudAdapter implements ChannelAdapter {
     private readonly logger;
     private readonly defaults;
@@ -14,7 +19,12 @@ export declare class WhatsAppCloudAdapter implements ChannelAdapter {
      * `whatsappCloudTemplateResolver` 로 한다.
      */
     sendTemplateMessage(to: string, templateId: string, variables: Record<string, string>, credentials?: AdapterCredentialsOverride): Promise<SendMessageResult>;
-    sendTemplate(to: string, template: WhatsAppCloudTemplate, variables: Readonly<Record<string, string>>, credentials?: AdapterCredentialsOverride): Promise<SendMessageResult>;
+    /**
+     * @param options.bizOpaqueCallbackData 상태 웹훅에 그대로 돌아오는 값(`MessageStatusHookEvent.bizOpaqueCallbackData`,
+     *   AXRND-506) — 응답을 받기 전에 끊긴 발송을 호스트가 원장 행과 다시 잇는 데 쓴다. 512자를 넘으면 보내지 않는다.
+     *   그 WABA 의 `messages` 를 구독한 앱은 모두 받는다 — 개인정보를 싣지 않는다.
+     */
+    sendTemplate(to: string, template: WhatsAppCloudTemplate, variables: Readonly<Record<string, string>>, credentials?: AdapterCredentialsOverride, options?: CloudTemplateSendOptions): Promise<SendMessageResult>;
     /**
      * `ChannelAdapter` 규약용 — 첫 이벤트만 돌려준다. 한 요청에 메시지 · 상태가 여럿 실려 오므로 수신
      * 처리는 `parseWebhookEvents` 를 쓴다.

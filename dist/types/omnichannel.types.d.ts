@@ -96,6 +96,8 @@ export interface NormalizedWebhookEvent {
         watermark?: number;
         errorCode?: number;
         errorMessage?: string;
+        /** Cloud API 상태의 `biz_opaque_callback_data` — 보낼 때 실은 값 그대로(AXRND-506). */
+        bizOpaqueCallbackData?: string;
     };
     reaction?: {
         targetMessageId: string;

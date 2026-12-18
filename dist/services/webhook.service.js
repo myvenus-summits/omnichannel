@@ -910,7 +910,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
     async handleStatusUpdate(event, channel, inboundProvider) {
         if (!event.status)
             return;
-        const { messageId, status, watermark, errorCode, errorMessage } = event.status;
+        const { messageId, status, watermark, errorCode, errorMessage, bizOpaqueCallbackData } = event.status;
         // Watermark-based bulk update (Instagram read receipts)
         if (watermark && this.messageRepository.findOutboundBeforeTimestamp) {
             const conversation = await this.conversationRepository.findByChannelConversationId(event.channelConversationId);
@@ -968,6 +968,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
             message,
             businessIdentifier: event.channelAccountId ?? null,
             contactIdentifier: event.contactIdentifier || null,
+            bizOpaqueCallbackData: bizOpaqueCallbackData ?? null,
         }, inboundProvider);
     }
     /** 상태 훅(AXRND-501). 실패 처리는 수신 훅과 같다 — 재전송해 주는 경로는 던지고, Twilio 는 로그만. */

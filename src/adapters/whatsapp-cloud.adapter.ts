@@ -14,6 +14,7 @@ import {
   type WhatsAppCloudConfig,
 } from '../interfaces';
 import {
+  BIZ_OPAQUE_CALLBACK_DATA_MAX_LENGTH,
   buildMediaPayload,
   buildTemplatePayload,
   buildTextPayload,
@@ -42,6 +43,12 @@ type SendConfig = Pick<WhatsAppCloudConfig, 'accessToken' | 'phoneNumberId' | 'm
 
 /** 발송 엔드포인트 — 번호 id 뒤의 경로. `marketing_messages` 는 마케팅 템플릿 전용(MM API). */
 type SendRoute = 'messages' | 'marketing_messages';
+
+/** `WhatsAppCloudAdapter.sendTemplate` 의 선택 값(AXRND-506). */
+export interface CloudTemplateSendOptions {
+  /** 상태 웹훅에 그대로 돌아오는 값. 빈 값이면 싣지 않는다. 512자 상한. */
+  bizOpaqueCallbackData?: string;
+}
 
 @Injectable()
 export class WhatsAppCloudAdapter implements ChannelAdapter {
@@ -107,23 +114,34 @@ export class WhatsAppCloudAdapter implements ChannelAdapter {
     return this.sendTemplate(to, ref, variables, credentials);
   }
 
+  /**
+   * @param options.bizOpaqueCallbackData 상태 웹훅에 그대로 돌아오는 값(`MessageStatusHookEvent.bizOpaqueCallbackData`,
+   *   AXRND-506) — 응답을 받기 전에 끊긴 발송을 호스트가 원장 행과 다시 잇는 데 쓴다. 512자를 넘으면 보내지 않는다.
+   *   그 WABA 의 `messages` 를 구독한 앱은 모두 받는다 — 개인정보를 싣지 않는다.
+   */
   async sendTemplate(
     to: string,
     template: WhatsAppCloudTemplate,
     variables: Readonly<Record<string, string>>,
     credentials?: AdapterCredentialsOverride,
+    options?: CloudTemplateSendOptions,
   ): Promise<SendMessageResult> {
     const recipient = toCloudRecipient(to);
     if (!recipient) return { success: false, error: '수신자 번호가 비어 있다' };
     if (!template.name || !template.language) {
       return { success: false, error: '템플릿 이름 · 언어가 비어 있다' };
     }
-    const payload = buildTemplatePayload(
-      recipient,
-      template,
-      variables,
-      this.envelopeOf(undefined, credentials),
-    );
+    const opaque = options?.bizOpaqueCallbackData;
+    if (opaque && opaque.length > BIZ_OPAQUE_CALLBACK_DATA_MAX_LENGTH) {
+      return {
+        success: false,
+        error: `bizOpaqueCallbackData 가 ${BIZ_OPAQUE_CALLBACK_DATA_MAX_LENGTH}자를 넘는다(${opaque.length}자)`,
+      };
+    }
+    const payload = buildTemplatePayload(recipient, template, variables, {
+      ...this.envelopeOf(undefined, credentials),
+      ...(opaque ? { bizOpaqueCallbackData: opaque } : {}),
+    });
     // 마케팅 템플릿은 Marketing Messages API 로(옵션을 켠 호스트만). 온보딩 전 계정은 Meta 가 Cloud API 로 돌린다.
     const marketing = this.defaults.marketingMessages === true && isMarketingTemplate(template);
     const route: SendRoute = marketing ? 'marketing_messages' : 'messages';
