@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.20.0] - 2026-12-18
+
+### Added
+
+- `WhatsAppCloudAdapter.sendTemplate(to, template, variables, credentials, options?)` — 5번째 인자 `{ bizOpaqueCallbackData }` 를 몸통 `biz_opaque_callback_data` 로 싣는다. `/messages` · `/marketing_messages` 둘 다. 빈 값이면 싣지 않고, 512자(`BIZ_OPAQUE_CALLBACK_DATA_MAX_LENGTH`, Meta 메시지 참조 문서 · changelog)를 넘으면 Graph 를 부르지 않고 실패로 돌려준다. (AXRND-506)
+- `MessageStatusHookEvent.bizOpaqueCallbackData: string | null` — Cloud 상태의 `statuses[].biz_opaque_callback_data` 를 그대로 넘긴다. 싣지 않았거나 Twilio · Instagram 이면 null. 정규화 이벤트 `status.bizOpaqueCallbackData` 도 같다.
+  - 12-18 실측: MM API · Cloud API 발송 모두 `sent` · `delivered` · `read` 에 보낸 값 그대로 돌아왔다. `failed` 에 실리는지는 아직 못 쟀다 — 실려 오면 넘긴다.
+- 루트 export `CloudTemplateSendOptions` · `BIZ_OPAQUE_CALLBACK_DATA_MAX_LENGTH`.
+
+### 소비처가 알아야 할 것
+
+- 선택 인자 · 새 칸만 더했다. 넘기지 않으면 몸통은 1.19.0 과 같다.
+- 그 WABA 의 `messages` 를 구독한 앱은 모두 이 값을 받는다 — 번호 · 이름을 싣지 않고, 자기 값인지(환경 · 종류) 가린 뒤 쓴다.
+- `MessageStatusHookEvent` 를 직접 만드는 테스트 · 대역은 `bizOpaqueCallbackData` 칸이 필요하다(타입 오류로 드러난다).
+
 ## [1.19.0] - 2026-12-17
 
 ### Added

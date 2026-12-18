@@ -529,4 +529,10 @@ export interface MessageStatusHookEvent {
   message: IMessage | null;
   businessIdentifier: string | null;
   contactIdentifier: string | null;
+  /**
+   * Cloud API 로 보낼 때 실은 `biz_opaque_callback_data`(`WhatsAppCloudAdapter.sendTemplate` 의
+   * `options.bizOpaqueCallbackData`, AXRND-506). 싣지 않았거나 Twilio · Instagram 이면 null.
+   * 같은 WABA 를 구독한 다른 앱 · 환경이 보낸 값도 온다 — 호스트가 자기 값인지 가린다.
+   */
+  bizOpaqueCallbackData: string | null;
 }

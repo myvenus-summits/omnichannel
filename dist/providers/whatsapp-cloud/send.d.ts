@@ -46,11 +46,21 @@ export declare function toCloudRecipient(to: string): string | null;
  * 앞에 서서 고객이 값이 뒤섞인 문장을 받는다(summits-crm 원본의 함정).
  */
 export declare function bodyComponentsFromVariables(variables: Readonly<Record<string, string>>): WhatsAppCloudTemplateComponent[];
+/**
+ * `biz_opaque_callback_data` 길이 상한 — Meta 메시지 참조 문서 · changelog(256 → 512). 넘기면 어댑터가 보내지
+ * 않고 실패로 돌려준다(AXRND-506).
+ */
+export declare const BIZ_OPAQUE_CALLBACK_DATA_MAX_LENGTH = 512;
 interface Envelope {
     /** 한 토큰이 같은 번호의 메시징 계정 여럿에 닿을 때 어느 계정으로 보낼지(병행 기간). 미검증 — P2 왕복에서 확인. */
     messagingAccountId?: string;
     /** 고객 메시지에 답장으로 붙일 때. Cloud API 메시지 id(`wamid.`)만 받는다. */
     replyToExternalId?: string;
+    /**
+     * 상태 웹훅(`statuses[].biz_opaque_callback_data`)에 그대로 돌아오는 값(AXRND-506). 빈 값이면 싣지 않는다.
+     * 그 WABA 의 `messages` 를 구독한 앱은 모두 받는다 — 번호 · 이름 같은 개인정보를 싣지 않는다.
+     */
+    bizOpaqueCallbackData?: string;
 }
 export declare function buildTextPayload(to: string, text: string, extra?: Envelope): Record<string, unknown>;
 export declare function buildMediaPayload(to: string, kind: 'image' | 'document', link: string, caption: string | undefined, extra?: Envelope): Record<string, unknown>;

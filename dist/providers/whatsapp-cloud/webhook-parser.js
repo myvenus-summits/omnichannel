@@ -343,6 +343,10 @@ function parseStatus(raw) {
         return null;
     const error = firstError(record.errors);
     const recipient = (0, webhook_values_1.toWhatsAppAddress)(record.recipient_id) ?? '';
+    // 보낼 때 실은 값 그대로 돌아온다(sent · delivered · read 실측 12-18, MM API 포함). 다듬지 않는다 — 호스트가 대조한다.
+    const opaque = typeof record.biz_opaque_callback_data === 'string' && record.biz_opaque_callback_data !== ''
+        ? record.biz_opaque_callback_data
+        : undefined;
     return {
         type: 'status_update',
         channelConversationId: recipient,
@@ -352,6 +356,7 @@ function parseStatus(raw) {
             status,
             ...(error?.code !== undefined ? { errorCode: error.code } : {}),
             ...(error?.message ? { errorMessage: error.message } : {}),
+            ...(opaque !== undefined ? { bizOpaqueCallbackData: opaque } : {}),
         },
     };
 }

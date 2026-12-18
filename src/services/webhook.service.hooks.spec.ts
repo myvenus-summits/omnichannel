@@ -549,6 +549,47 @@ describe('WebhookService — 수신 · 상태 이벤트 훅 (AXRND-501)', () => 
       expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Status hook failed for SM0001'));
     });
 
+    describe('biz_opaque_callback_data (AXRND-506)', () => {
+      it.each(['sent', 'delivered', 'read', 'failed'])(
+        'Cloud %s: 보낼 때 실은 값을 그대로 넘긴다 — 우리 저장소에 없는 메시지(대량 발송)도',
+        async (status) => {
+          messageRepository.findByChannelMessageId.mockResolvedValue(null);
+          await service.handleWhatsAppCloudWebhook(
+            cloudStatus(status, { biz_opaque_callback_data: 'mvbc:production:12:3456' }),
+          );
+          expect(lastStatus()).toMatchObject({
+            status,
+            message: null,
+            bizOpaqueCallbackData: 'mvbc:production:12:3456',
+          });
+        },
+      );
+
+      it('싣지 않은 상태는 null', async () => {
+        await service.handleWhatsAppCloudWebhook(cloudStatus('delivered'));
+        expect(lastStatus().bizOpaqueCallbackData).toBeNull();
+      });
+
+      it('Twilio 상태 콜백은 null', async () => {
+        await service.handleTwilioWebhook({
+          SmsStatus: 'delivered',
+          MessageStatus: 'delivered',
+          MessageSid: 'SM0001',
+          From: BUSINESS_ADDR,
+          To: CUSTOMER_ADDR,
+        });
+        expect(lastStatus()).toMatchObject({ provider: 'twilio', bizOpaqueCallbackData: null });
+      });
+
+      it('역행이라 건너뛴 상태는 opaque 가 있어도 부르지 않는다(기존 규칙 그대로)', async () => {
+        messageRepository.findByChannelMessageId.mockResolvedValue(
+          messageOf({ channelMessageId: 'wamid.OUT1', direction: 'outbound', status: 'read' }),
+        );
+        await service.handleWhatsAppCloudWebhook(cloudStatus('delivered', { biz_opaque_callback_data: 'x' }));
+        expect(onMessageStatus).not.toHaveBeenCalled();
+      });
+    });
+
     it('훅을 등록하지 않으면 아무것도 안 바뀐다', async () => {
       build({ onMessageStatus: undefined });
       await service.handleWhatsAppCloudWebhook(cloudStatus('delivered'));
