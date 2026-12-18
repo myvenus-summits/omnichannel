@@ -1,7 +1,11 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.TemplateInputError = exports.TemplateProviderError = exports.TemplateCredentialError = exports.TemplateManagerError = exports.WhatsAppCloudTemplateManager = exports.TwilioTemplateManager = exports.toMetaTemplateName = exports.createTemplateManager = exports.shouldPauseBulkSend = exports.classifyWhatsAppError = exports.USER_PREFERENCES_FIELD = exports.TEMPLATE_WEBHOOK_FIELDS = exports.cloudDefinitionFromTwilioTypes = exports.cloudDraftFromTwilioTypes = exports.findCloudTemplateForContent = exports.buildCloudTemplateFromTwilioContent = exports.createTwilioMigratedTemplateResolver = exports.parseCloudTemplateId = exports.encodeCloudTemplateId = void 0;
+exports.TemplateInputError = exports.TemplateProviderError = exports.TemplateCredentialError = exports.TemplateManagerError = exports.WhatsAppCloudTemplateManager = exports.TwilioTemplateManager = exports.toMetaTemplateName = exports.createTemplateManager = exports.shouldPauseBulkSend = exports.classifyWhatsAppError = exports.USER_PREFERENCES_FIELD = exports.TEMPLATE_WEBHOOK_FIELDS = exports.cloudDefinitionFromTwilioTypes = exports.cloudDraftFromTwilioTypes = exports.findCloudTemplateForContent = exports.buildCloudTemplateFromTwilioContent = exports.createTwilioMigratedTemplateResolver = exports.parseCloudTemplateId = exports.encodeCloudTemplateId = exports.bsuidOfAddress = exports.isBsuid = void 0;
 // 패키지 루트로는 소비처가 쓰는 것만 내보낸다. Graph 호출 · 파서 · 발송 몸통은 내부 구현이다.
+// 호스트가 번호 없는 고객(`whatsapp:<BSUID>`)을 가려 번호 칸을 비울 때 쓴다(AXRND-507).
+var bsuid_1 = require("./whatsapp-cloud/bsuid");
+Object.defineProperty(exports, "isBsuid", { enumerable: true, get: function () { return bsuid_1.isBsuid; } });
+Object.defineProperty(exports, "bsuidOfAddress", { enumerable: true, get: function () { return bsuid_1.bsuidOfAddress; } });
 var send_1 = require("./whatsapp-cloud/send");
 Object.defineProperty(exports, "encodeCloudTemplateId", { enumerable: true, get: function () { return send_1.encodeCloudTemplateId; } });
 Object.defineProperty(exports, "parseCloudTemplateId", { enumerable: true, get: function () { return send_1.parseCloudTemplateId; } });

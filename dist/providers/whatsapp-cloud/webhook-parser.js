@@ -5,6 +5,7 @@ exports.isWhatsAppCloudPayload = isWhatsAppCloudPayload;
 exports.parseWhatsAppCloudWebhook = parseWhatsAppCloudWebhook;
 const template_events_1 = require("./template-events");
 const user_preference_events_1 = require("./user-preference-events");
+const bsuid_1 = require("./bsuid");
 const webhook_values_1 = require("./webhook-values");
 Object.defineProperty(exports, "toWhatsAppAddress", { enumerable: true, get: function () { return webhook_values_1.toWhatsAppAddress; } });
 function isWhatsAppCloudPayload(payload) {
@@ -80,7 +81,7 @@ function parseMessagesValue(value, entry, result) {
             result.skipped.push(parsed.skip);
         }
         else {
-            const contact = contactOf(value.contacts, raw.from);
+            const contact = contactOf(value.contacts, parsed.event.contactIdentifier);
             result.events.push({
                 event: parsed.event,
                 phoneNumberId,
@@ -112,11 +113,20 @@ function parseInbound(raw, businessAddress, phoneNumberId, names) {
     const id = nonEmpty(record.id);
     if (!id)
         return { skip: { reason: '메시지 id 없음', messageType } };
-    // 사용자 이름(BSUID)만 있는 고객은 `from`(전화번호) 없이 올 수 있다. 필드 이름 · 모양은 아직 우리
-    // 번호에서 관측되지 않았다 — 추측해 저장하지 않고 건너뛰어 로그로 모양을 먼저 본다.
-    const contact = (0, webhook_values_1.toWhatsAppAddress)(record.from);
-    if (!contact)
-        return { skip: { reason: 'from(전화번호) 없음 — BSUID 전용 고객일 수 있음', messageType } };
+    // 번호가 있으면 번호, 없으면 BSUID(`from_user_id`)로 고객을 가리킨다. Twilio 가 같은 고객을 준 모양과
+    // 같다 — 전환 전 Twilio 로 열린 대화에 이어 붙는다(AXRND-507). 둘 다 없으면 키 이름만 남기고 건너뛴다.
+    const phone = (0, webhook_values_1.toWhatsAppAddress)(record.from);
+    const userAddress = (0, bsuid_1.toWhatsAppUserAddress)(record.from_user_id);
+    const contact = phone ?? userAddress;
+    if (!contact) {
+        return { skip: { reason: 'from · from_user_id 없음', messageType, keys: Object.keys(record).sort() } };
+    }
+    // 번호 없이 BSUID 만 바뀌었다는 알림(`user_changed_user_id`). 식별자를 옮기는 일은 아직 하지 않는다 —
+    // 빈 메시지로 저장하지 않고 건너뛴다.
+    if (!phone && messageType === 'system') {
+        const systemType = typeof record.system?.type === 'string' ? record.system.type : 'unknown';
+        return { skip: { reason: 'BSUID 고객 시스템 메시지 — 식별자 갱신 미구현', messageType: `system:${systemType}` } };
+    }
     const timestamp = epochSecondsToDate(record.timestamp) ?? new Date();
     const contactName = names.get(contact);
     const base = {
@@ -154,7 +164,8 @@ function parseInbound(raw, businessAddress, phoneNumberId, names) {
         metadata: {
             provider: 'meta_cloud',
             ...(phoneNumberId ? { phoneNumberId } : {}),
-            waId: contact.replace(/^whatsapp:\+/, ''),
+            ...(phone ? { waId: phone.replace(/^whatsapp:\+/, '') } : {}),
+            ...(typeof record.from_user_id === 'string' && userAddress ? { userId: record.from_user_id } : {}),
             messageType,
             ...content.metadata,
             ...(referral ? { referral } : {}),
@@ -311,24 +322,27 @@ function referralOf(raw) {
     return Object.keys(referral).length > 0 ? referral : undefined;
 }
 /**
- * 발신자 이름은 메시지 항목이 아니라 같은 `value` 의 `contacts[]` 에 온다. `wa_id` 로 짝짓는다 — 배열
- * 위치로 짝지으면 틀린 이름이 저장되고, 대화 이름은 한번 채우면 덮지 않으므로 영구히 남는다.
+ * 발신자 이름은 메시지 항목이 아니라 같은 `value` 의 `contacts[]` 에 온다. 메시지의 고객 식별자(번호 또는
+ * BSUID)로 짝짓는다 — 배열 위치로 짝지으면 틀린 이름이 저장되고, 대화 이름은 한번 채우면 덮지 않으므로
+ * 영구히 남는다.
  */
-/** 메시지를 보낸 고객의 `contacts[]` 항목(`wa_id` 로 짝짓는다). 없으면 null. */
-function contactOf(contacts, from) {
-    const address = (0, webhook_values_1.toWhatsAppAddress)(from);
-    if (!address)
-        return null;
-    return arrayOf(contacts).find((c) => (0, webhook_values_1.toWhatsAppAddress)(c?.wa_id) === address) ?? null;
+function addressesOfContact(contact) {
+    const { wa_id: waId, user_id: userId } = (contact ?? {});
+    return [(0, webhook_values_1.toWhatsAppAddress)(waId), (0, bsuid_1.toWhatsAppUserAddress)(userId)].filter((a) => a !== null);
+}
+/** 메시지를 보낸 고객의 `contacts[]` 항목. 없으면 null. */
+function contactOf(contacts, address) {
+    return arrayOf(contacts).find((c) => addressesOfContact(c).includes(address)) ?? null;
 }
 function contactNamesOf(contacts) {
     const names = new Map();
     for (const contact of arrayOf(contacts)) {
-        const { wa_id: waId, profile } = (contact ?? {});
-        const address = (0, webhook_values_1.toWhatsAppAddress)(waId);
-        const name = profile?.name;
-        if (address && typeof name === 'string' && name.trim() !== '' && !names.has(address)) {
-            names.set(address, name);
+        const name = (contact ?? {}).profile?.name;
+        if (typeof name !== 'string' || name.trim() === '')
+            continue;
+        for (const address of addressesOfContact(contact)) {
+            if (!names.has(address))
+                names.set(address, name);
         }
     }
     return names;
@@ -342,7 +356,8 @@ function parseStatus(raw) {
     if (!id || !status)
         return null;
     const error = firstError(record.errors);
-    const recipient = (0, webhook_values_1.toWhatsAppAddress)(record.recipient_id) ?? '';
+    // 상태는 메시지 id 로 맞춘다. 고객 식별자는 훅에 넘기는 값이다 — 수신과 같은 순서(번호 → BSUID).
+    const recipient = (0, webhook_values_1.toWhatsAppAddress)(record.recipient_id) ?? (0, bsuid_1.toWhatsAppUserAddress)(record.recipient_user_id) ?? '';
     // 보낼 때 실은 값 그대로 돌아온다(sent · delivered · read 실측 12-18, MM API 포함). 다듬지 않는다 — 호스트가 대조한다.
     const opaque = typeof record.biz_opaque_callback_data === 'string' && record.biz_opaque_callback_data !== ''
         ? record.biz_opaque_callback_data

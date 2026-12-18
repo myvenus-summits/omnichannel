@@ -13,6 +13,9 @@ import { toWhatsAppAddress } from './webhook-values';
  * Twilio 는 고객을 `whatsapp:+<E164>` 로 준다. Cloud API 는 `+` 없는 숫자열(`wa_id`)을 준다. 그대로
  * 흘리면 같은 고객이 공급사를 바꾸는 순간 새 대화가 된다. 그래서 대화 id · 연락처 · 비즈니스 번호를 모두
  * `whatsapp:+<숫자>` 로 접는다 — 번호를 전환해도 기존 대화가 이어진다.
+ *
+ * 번호를 주지 않는 고객(사용자 이름 · BSUID 전용)은 `whatsapp:<BSUID>` 다 — Twilio 가 그 고객을 준 모양과
+ * 같다(`./bsuid`, AXRND-507).
  */
 export interface CloudWebhookEvent {
     event: NormalizedWebhookEvent;
@@ -41,6 +44,11 @@ export interface SkippedCloudItem {
     reason: string;
     field?: string;
     messageType?: string;
+    /**
+     * 건너뛴 항목의 최상위 키 이름(값은 싣지 않는다). 모양을 모르는 항목을 다음에 다룰 수 있게 남긴다.
+     * @since 1.21.0
+     */
+    keys?: string[];
 }
 export interface CloudWebhookParseResult {
     events: CloudWebhookEvent[];

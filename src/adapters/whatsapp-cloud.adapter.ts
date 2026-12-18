@@ -22,6 +22,8 @@ import {
   downloadWhatsAppMedia,
   formatGraphError,
   graphRoot,
+  isAuthenticationTemplate,
+  isBsuid,
   isMarketingTemplate,
   parseCloudTemplateId,
   parseWhatsAppCloudWebhook,
@@ -50,6 +52,8 @@ export interface CloudTemplateSendOptions {
   bizOpaqueCallbackData?: string;
 }
 
+const RECIPIENT_ERROR = '수신자가 비어 있거나 번호 · BSUID 모양이 아니다';
+
 @Injectable()
 export class WhatsAppCloudAdapter implements ChannelAdapter {
   private readonly logger = new Logger(WhatsAppCloudAdapter.name);
@@ -71,7 +75,7 @@ export class WhatsAppCloudAdapter implements ChannelAdapter {
     credentials?: AdapterCredentialsOverride,
   ): Promise<SendMessageResult> {
     const recipient = toCloudRecipient(to);
-    if (!recipient) return { success: false, error: '수신자 번호가 비어 있다' };
+    if (!recipient) return { success: false, error: RECIPIENT_ERROR };
 
     const extra = this.envelopeOf(content.replyToExternalId, credentials);
     let payload: Record<string, unknown>;
@@ -127,9 +131,12 @@ export class WhatsAppCloudAdapter implements ChannelAdapter {
     options?: CloudTemplateSendOptions,
   ): Promise<SendMessageResult> {
     const recipient = toCloudRecipient(to);
-    if (!recipient) return { success: false, error: '수신자 번호가 비어 있다' };
+    if (!recipient) return { success: false, error: RECIPIENT_ERROR };
     if (!template.name || !template.language) {
       return { success: false, error: '템플릿 이름 · 언어가 비어 있다' };
+    }
+    if (isBsuid(recipient) && isAuthenticationTemplate(template)) {
+      return { success: false, error: '번호 없는 고객(BSUID)에게는 인증 템플릿을 보낼 수 없다(Meta 131062)' };
     }
     const opaque = options?.bizOpaqueCallbackData;
     if (opaque && opaque.length > BIZ_OPAQUE_CALLBACK_DATA_MAX_LENGTH) {

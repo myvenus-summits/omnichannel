@@ -254,6 +254,72 @@ describe('WhatsAppCloudAdapter', () => {
     });
   });
 
+  describe('번호 없는 고객(BSUID) 수신자 (AXRND-507)', () => {
+    const BSUID = 'US.13491208655302741918';
+    const BSUID_ADDR = `whatsapp:${BSUID}`;
+
+    it('sendMessage: whatsapp:<BSUID> 는 to 대신 recipient 로 — 숫자만 골라 번호로 보내지 않는다', async () => {
+      fetchSpy.mockResolvedValueOnce(okSend('wamid.B1'));
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+
+      const result = await adapter.sendMessage(BSUID_ADDR, { type: 'text', text: 'Halo' }, channel);
+
+      expect(result).toEqual({ success: true, channelMessageId: 'wamid.B1' });
+      expect(sentBody()).toMatchObject({ recipient: BSUID, type: 'text', text: { body: 'Halo' } });
+      expect(sentBody()).not.toHaveProperty('to');
+    });
+
+    it('sendTemplate: 유틸리티 · 마케팅은 recipient 로 보낸다(MM API 경로 포함)', async () => {
+      fetchSpy.mockResolvedValueOnce(okSend()).mockResolvedValueOnce(okSend());
+      const adapter = new WhatsAppCloudAdapter({
+        whatsappCloud: { ...moduleOptions.whatsappCloud, marketingMessages: true },
+      } as OmnichannelModuleOptions);
+
+      await adapter.sendTemplate(BSUID_ADDR, { name: 'visit_follow_up', language: 'id', category: 'UTILITY' }, {}, channel);
+      await adapter.sendTemplate(BSUID_ADDR, { name: 'promo', language: 'id', category: 'MARKETING' }, {}, channel);
+
+      expect(sentBody()).toMatchObject({ recipient: BSUID });
+      expect(fetchSpy.mock.calls[1][0]).toMatch(/\/marketing_messages$/);
+      expect(JSON.parse(fetchSpy.mock.calls[1][1].body)).toMatchObject({ recipient: BSUID });
+      expect(JSON.parse(fetchSpy.mock.calls[1][1].body)).not.toHaveProperty('to');
+    });
+
+    it('인증 템플릿은 BSUID 에게 보내지 않는다(Meta 131062) — Graph 를 부르지 않는다. 번호에는 보낸다', async () => {
+      fetchSpy.mockResolvedValueOnce(okSend());
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+      const otp = { name: 'login_code', language: 'id', category: 'AUTHENTICATION' };
+
+      const blocked = await adapter.sendTemplate(BSUID_ADDR, otp, { '1': '123456' }, channel);
+      expect(blocked).toMatchObject({ success: false, error: expect.stringContaining('131062') });
+      expect(fetchSpy).not.toHaveBeenCalled();
+
+      await expect(adapter.sendTemplate('whatsapp:+12025550142', otp, { '1': '123456' }, channel)).resolves.toMatchObject({
+        success: true,
+      });
+      expect(sentBody()).toMatchObject({ to: '12025550142' });
+    });
+
+    it('BSUID 가 아닌데 글자가 섞인 식별자는 Graph 를 부르지 않고 실패', async () => {
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+      await expect(
+        adapter.sendMessage('whatsapp:my.1777526063336215', { type: 'text', text: 'x' }, channel),
+      ).resolves.toMatchObject({ success: false });
+      await expect(
+        adapter.sendTemplate('whatsapp:abc', { name: 'promo', language: 'id' }, {}, channel),
+      ).resolves.toMatchObject({ success: false });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('Meta 가 BSUID 발송을 거절하면 errorCode 를 그대로 싣는다', async () => {
+      fetchSpy.mockResolvedValueOnce(graphError(131062, 'Business-scoped User ID (BSUID) recipients are not supported for this message.'));
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+
+      const result = await adapter.sendTemplate(BSUID_ADDR, { name: 'login_code', language: 'id' }, {}, channel);
+
+      expect(result).toMatchObject({ success: false, errorCode: 131062 });
+    });
+  });
+
   describe('마케팅 템플릿 경로 (marketingMessages)', () => {
     const mmOptions = {
       whatsappCloud: { ...moduleOptions.whatsappCloud, marketingMessages: true },

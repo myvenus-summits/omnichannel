@@ -275,7 +275,9 @@ let WebhookService = WebhookService_1 = class WebhookService {
         if (skipped.length > 0) {
             const counts = new Map();
             for (const item of skipped) {
-                const key = [item.reason, item.field, item.messageType].filter(Boolean).join(' / ');
+                // 키 이름만 싣는다(값 없음) — 모양을 모르는 항목을 다음에 다루기 위해서다.
+                const keys = item.keys && item.keys.length > 0 ? `keys=${item.keys.join('|')}` : undefined;
+                const key = [item.reason, item.field, item.messageType, keys].filter(Boolean).join(' / ');
                 counts.set(key, (counts.get(key) ?? 0) + 1);
             }
             this.logger.warn(`WhatsApp Cloud 웹훅에서 건너뛴 항목: ${[...counts].map(([k, n]) => `${k} ×${n}`).join(', ')}`);

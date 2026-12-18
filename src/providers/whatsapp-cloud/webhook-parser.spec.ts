@@ -524,3 +524,154 @@ describe('parseWhatsAppCloudWebhook — 이벤트 하나짜리 본문 · 시각 
     expect(events[0].event.message?.timestamp).toBeInstanceOf(Date);
   });
 });
+
+describe('parseWhatsAppCloudWebhook — 번호 없는 고객(BSUID, AXRND-507)', () => {
+  /** Meta business-scoped-user-ids 문서 예시 모양 — 사용자 이름을 켠 고객, 번호(`from` · `wa_id`) 없음. */
+  const BSUID = 'US.13491208655302741918';
+  const BSUID_ADDR = `whatsapp:${BSUID}`;
+  const bsuidContact = { profile: { name: 'Pablo M.', username: '@pablomorales' }, user_id: BSUID };
+  const bsuidMessage = (message: Record<string, unknown>) =>
+    payloadOf({
+      contacts: [bsuidContact],
+      messages: [{ from_user_id: BSUID, id: 'wamid.B1', timestamp: '1765332000', ...message }],
+    });
+
+  it('텍스트: whatsapp:<BSUID> 로 저장한다 — Twilio 가 같은 고객을 준 모양과 같다', () => {
+    const { event, source } = onlyMessage(bsuidMessage({ type: 'text', text: { body: 'Halo, harga?' } }));
+
+    expect(event).toMatchObject({
+      type: 'message',
+      channelConversationId: BSUID_ADDR,
+      contactIdentifier: BSUID_ADDR,
+      channelAccountId: `whatsapp:+${BUSINESS}`,
+      contactName: 'Pablo M.',
+      message: {
+        channelMessageId: 'wamid.B1',
+        direction: 'inbound',
+        senderName: 'Pablo M.',
+        contentText: 'Halo, harga?',
+        metadata: { provider: 'meta_cloud', userId: BSUID, messageType: 'text' },
+      },
+    });
+    expect(event.message?.metadata).not.toHaveProperty('waId');
+    // 하나짜리 본문에도 그 고객의 contacts 가 따라간다(격리 · replay 때 이름을 다시 찾는다).
+    const value = (source as { entry: Array<{ changes: Array<{ value: { contacts?: unknown[] } }> }> }).entry[0]
+      .changes[0].value;
+    expect(value.contacts).toEqual([bsuidContact]);
+  });
+
+  it('미디어 · 반응도 같은 식별자로', () => {
+    const image = onlyMessage(bsuidMessage({ type: 'image', image: { id: 'MEDIA1', mime_type: 'image/jpeg' } })).event;
+    expect(image).toMatchObject({ contactIdentifier: BSUID_ADDR, message: { contentType: 'image', mediaRef: { id: 'MEDIA1' } } });
+
+    const reaction = onlyMessage(bsuidMessage({ type: 'reaction', reaction: { message_id: 'wamid.OUT9', emoji: '👍' } })).event;
+    expect(reaction).toMatchObject({ type: 'reaction', contactIdentifier: BSUID_ADDR, reaction: { targetMessageId: 'wamid.OUT9' } });
+  });
+
+  it('번호가 있으면 번호가 식별자다 — from_user_id 는 metadata 에만 남는다(기존 대화 그대로)', () => {
+    const { event } = onlyMessage(
+      payloadOf({
+        contacts: [{ profile: { name: 'Test Customer' }, wa_id: CUSTOMER, user_id: BSUID }],
+        messages: [{ from: CUSTOMER, from_user_id: BSUID, id: 'wamid.P1', timestamp: '1765332000', type: 'text', text: { body: 'x' } }],
+      }),
+    );
+    expect(event.contactIdentifier).toBe(`whatsapp:+${CUSTOMER}`);
+    expect(event.contactName).toBe('Test Customer');
+    expect(event.message?.metadata).toMatchObject({ waId: CUSTOMER, userId: BSUID });
+  });
+
+  it('이름은 배열 위치가 아니라 식별자로 짝짓는다 — 번호 고객 · BSUID 고객이 한 요청에 섞여도', () => {
+    const { events, skipped } = parseWhatsAppCloudWebhook(
+      payloadOf({
+        contacts: [{ profile: { name: 'Phone Person' }, wa_id: CUSTOMER }, bsuidContact],
+        messages: [
+          { from_user_id: BSUID, id: 'wamid.M1', timestamp: '1', type: 'text', text: { body: 'a' } },
+          { from: CUSTOMER, id: 'wamid.M2', timestamp: '1', type: 'text', text: { body: 'b' } },
+        ],
+      }),
+    );
+    expect(skipped).toEqual([]);
+    expect(events.map((e) => [e.event.contactIdentifier, e.event.contactName])).toEqual([
+      [BSUID_ADDR, 'Pablo M.'],
+      [`whatsapp:+${CUSTOMER}`, 'Phone Person'],
+    ]);
+  });
+
+  it('이름이 없으면 식별자를 보낸 사람 이름으로 — Twilio 경로와 같다', () => {
+    const { event } = onlyMessage(
+      payloadOf({ messages: [{ from_user_id: BSUID, id: 'wamid.N1', timestamp: '1', type: 'text', text: { body: 'x' } }] }),
+    );
+    expect(event.contactName).toBeUndefined();
+    expect(event.message?.senderName).toBe(BSUID_ADDR);
+  });
+
+  it('번호도 BSUID 도 없으면 건너뛰고 키 이름만 남긴다 — 값은 싣지 않는다', () => {
+    const { events, skipped } = parseWhatsAppCloudWebhook(
+      payloadOf({
+        contacts: [{ profile: { name: 'Secret Name' }, user_id: BSUID }],
+        messages: [{ id: 'wamid.X', timestamp: '1', type: 'text', text: { body: 'rahasia' }, sender_ref: 'opaque-1' }],
+      }),
+    );
+    expect(events).toEqual([]);
+    expect(skipped).toEqual([
+      { reason: 'from · from_user_id 없음', messageType: 'text', keys: ['id', 'sender_ref', 'text', 'timestamp', 'type'] },
+    ]);
+    expect(JSON.stringify(skipped)).not.toMatch(/Secret Name|rahasia|opaque-1|US\.1349/);
+  });
+
+  it('바뀐 BSUID(소문자 국가 · 공백)는 고객으로 보지 않는다 — 다른 사람의 대화에 붙이지 않는다', () => {
+    const { events, skipped } = parseWhatsAppCloudWebhook(
+      payloadOf({
+        messages: [
+          { from_user_id: 'us.13491208655302741918', id: 'wamid.L1', timestamp: '1', type: 'text', text: { body: 'x' } },
+          { from_user_id: ` ${BSUID}`, id: 'wamid.L2', timestamp: '1', type: 'text', text: { body: 'x' } },
+        ],
+      }),
+    );
+    expect(events).toEqual([]);
+    expect(skipped.map((s) => s.reason)).toEqual(['from · from_user_id 없음', 'from · from_user_id 없음']);
+  });
+
+  it('BSUID 변경 시스템 메시지는 빈 메시지로 저장하지 않고 건너뛴다 — 예전 · 새 BSUID 를 싣지 않는다', () => {
+    const { events, skipped } = parseWhatsAppCloudWebhook(
+      payloadOf({
+        messages: [
+          {
+            from_user_id: 'US.99999999999999999999',
+            id: 'wamid.S1',
+            timestamp: '1',
+            type: 'system',
+            system: {
+              body: `User changed from ${BSUID} to US.99999999999999999999`,
+              type: 'user_changed_user_id',
+              user_id: 'US.99999999999999999999',
+              previous_user_id: BSUID,
+            },
+          },
+        ],
+      }),
+    );
+    expect(events).toEqual([]);
+    expect(skipped).toEqual([
+      { reason: 'BSUID 고객 시스템 메시지 — 식별자 갱신 미구현', messageType: 'system:user_changed_user_id' },
+    ]);
+  });
+
+  it('상태: 번호가 없으면 recipient_user_id 로, 둘 다 있으면 번호로', () => {
+    const { events } = parseWhatsAppCloudWebhook(
+      payloadOf({
+        statuses: [
+          { id: 'wamid.O1', status: 'delivered', timestamp: '1', recipient_user_id: BSUID },
+          { id: 'wamid.O2', status: 'read', timestamp: '1', recipient_id: CUSTOMER, recipient_user_id: BSUID },
+          { id: 'wamid.O3', status: 'failed', timestamp: '1', errors: [{ code: 131062, title: 'BSUID recipients are not supported' }] },
+        ],
+      }),
+    );
+    expect(events.map((e) => [e.event.status?.messageId, e.event.contactIdentifier])).toEqual([
+      ['wamid.O1', BSUID_ADDR],
+      ['wamid.O2', `whatsapp:+${CUSTOMER}`],
+      ['wamid.O3', ''],
+    ]);
+    expect(events[2].event.status).toMatchObject({ status: 'failed', errorCode: 131062 });
+  });
+});

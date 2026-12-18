@@ -317,7 +317,58 @@ describe('WebhookService — WhatsApp Cloud API (AXRND-188)', () => {
       );
       const warned = JSON.stringify(warnSpy.mock.calls);
       expect(warned).toContain('×2');
+      // 모양을 모르는 항목은 키 이름만 남긴다(AXRND-507).
+      expect(warned).toContain('keys=id|text|timestamp|type');
       expect(warned).not.toMatch(/Secret Name|rahasia/);
+    });
+
+    describe('번호 없는 고객(BSUID, AXRND-507)', () => {
+      const BSUID = 'US.13491208655302741918';
+      const BSUID_ADDR = `whatsapp:${BSUID}`;
+      const bsuidPayload = () =>
+        cloudPayload({
+          contacts: [{ profile: { name: 'Pablo M.', username: '@pablomorales' }, user_id: BSUID }],
+          messages: [{ from_user_id: BSUID, id: 'wamid.B1', timestamp: '1765332000', type: 'text', text: { body: 'Halo' } }],
+        });
+
+      it('whatsapp:<BSUID> 대화로 저장한다 — 경고 없이', async () => {
+        await service.handleWhatsAppCloudWebhook(bsuidPayload());
+
+        expect(conversationRepository.findByChannelConversationId).toHaveBeenCalledWith(BSUID_ADDR, 7);
+        expect(conversationRepository.create).toHaveBeenCalledWith(
+          expect.objectContaining({ channelConversationId: BSUID_ADDR, contactIdentifier: BSUID_ADDR, contactName: 'Pablo M.' }),
+        );
+        expect(messageRepository.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            channelMessageId: 'wamid.B1',
+            contentText: 'Halo',
+            metadata: expect.objectContaining({ provider: 'meta_cloud', userId: BSUID }),
+          }),
+        );
+        expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('건너뛴 항목');
+      });
+
+      it('Twilio 때 열린 대화(whatsapp:<BSUID>)에 이어 붙는다', async () => {
+        conversationRepository.findByChannelConversationId.mockResolvedValue({
+          ...conversation,
+          channelConversationId: BSUID_ADDR,
+          contactIdentifier: BSUID_ADDR,
+        });
+
+        await service.handleWhatsAppCloudWebhook(bsuidPayload());
+
+        expect(conversationRepository.create).not.toHaveBeenCalled();
+        expect(messageRepository.create).toHaveBeenCalledWith(expect.objectContaining({ conversationId: 501 }));
+      });
+
+      it('번호가 아직 Twilio 면 BSUID 고객의 Cloud 사본도 버린다(병행 기간)', async () => {
+        resolver.mockResolvedValue(cloudChannel({ whatsappProvider: 'twilio' }));
+
+        await service.handleWhatsAppCloudWebhook(bsuidPayload());
+
+        expect(messageRepository.create).not.toHaveBeenCalled();
+        expect(JSON.stringify(logSpy.mock.calls)).toContain('Skip meta_cloud inbound wamid.B1');
+      });
     });
 
     it('Cloud 어댑터가 등록되지 않았으면 던진다', async () => {

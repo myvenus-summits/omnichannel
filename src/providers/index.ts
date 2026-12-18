@@ -1,4 +1,6 @@
 // 패키지 루트로는 소비처가 쓰는 것만 내보낸다. Graph 호출 · 파서 · 발송 몸통은 내부 구현이다.
+// 호스트가 번호 없는 고객(`whatsapp:<BSUID>`)을 가려 번호 칸을 비울 때 쓴다(AXRND-507).
+export { isBsuid, bsuidOfAddress } from './whatsapp-cloud/bsuid';
 export {
   encodeCloudTemplateId,
   parseCloudTemplateId,

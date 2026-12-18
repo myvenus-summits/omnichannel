@@ -16,6 +16,8 @@ const CATEGORY_BY_CODE = {
     131050: 'user_opted_out',
     131026: 'invalid_recipient',
     131021: 'invalid_recipient',
+    // 이 메시지는 BSUID 수신자에게 못 보낸다(인증 템플릿) — 고객 단위 실패다(Meta business-scoped-user-ids, AXRND-507).
+    131062: 'invalid_recipient',
     130429: 'rate_limited',
     131048: 'rate_limited',
     131056: 'rate_limited',
