@@ -30,6 +30,11 @@ export interface WhatsAppCloudTemplate {
 /** Meta 카테고리가 마케팅인가(대소문자 무시). 모르면 false — 마케팅 전용 경로로 보내지 않는다. */
 export declare function isMarketingTemplate(template: Pick<WhatsAppCloudTemplate, 'category'>): boolean;
 /**
+ * BSUID 수신자에게 보낼 수 없는 템플릿인가 — Meta 는 인증 템플릿(1탭 · 0탭 · 코드 복사)을 BSUID 로 받지
+ * 않는다(131062). 카테고리를 모르면 false — 보내 보고 Meta 의 답을 그대로 돌려준다.
+ */
+export declare function isAuthenticationTemplate(template: Pick<WhatsAppCloudTemplate, 'category'>): boolean;
+/**
  * 템플릿을 문자열 하나로 넘겨야 하는 자리(`ChannelAdapter.sendTemplateMessage` · 메시지 메타데이터)를
  * 위한 표기. `cloud:<언어>:<이름>` — 이름은 소문자 · 숫자 · `_` 만 쓰고, 언어 코드는 `en_US` · `id`
  * 모양이라 `:` 와 겹치지 않는다.
@@ -39,7 +44,11 @@ export declare function parseCloudTemplateId(templateId: string): {
     name: string;
     language: string;
 } | null;
-/** `whatsapp:+6281..` · `+6281..` · `6281..` → `6281..`(Cloud API 수신자 형식). 숫자가 없으면 `null`. */
+/**
+ * 고객 식별자 → Cloud API 수신자. `whatsapp:+6281..` · `+6281..` · `6281..` → `6281..`, `whatsapp:<BSUID>` →
+ * `<BSUID>`(그대로 — Meta 는 바뀐 값을 거절한다). 숫자가 없거나 BSUID 가 아닌 글자가 섞였으면 `null` —
+ * 숫자만 골라 보내면 BSUID 의 숫자가 남의 번호가 된다(AXRND-507).
+ */
 export declare function toCloudRecipient(to: string): string | null;
 /**
  * 변수 → 본문 인자. **번호 순서**로 정렬한다 — 문자열 정렬이면 키가 10개를 넘을 때 `'10'` 이 `'2'`

@@ -17,6 +17,7 @@ exports.WhatsAppCloudAdapter = void 0;
 const common_1 = require("@nestjs/common");
 const interfaces_1 = require("../interfaces");
 const whatsapp_cloud_1 = require("../providers/whatsapp-cloud");
+const RECIPIENT_ERROR = '수신자가 비어 있거나 번호 · BSUID 모양이 아니다';
 let WhatsAppCloudAdapter = WhatsAppCloudAdapter_1 = class WhatsAppCloudAdapter {
     logger = new common_1.Logger(WhatsAppCloudAdapter_1.name);
     defaults;
@@ -27,7 +28,7 @@ let WhatsAppCloudAdapter = WhatsAppCloudAdapter_1 = class WhatsAppCloudAdapter {
     async sendMessage(to, content, credentials) {
         const recipient = (0, whatsapp_cloud_1.toCloudRecipient)(to);
         if (!recipient)
-            return { success: false, error: '수신자 번호가 비어 있다' };
+            return { success: false, error: RECIPIENT_ERROR };
         const extra = this.envelopeOf(content.replyToExternalId, credentials);
         let payload;
         if (content.type === 'text') {
@@ -66,9 +67,12 @@ let WhatsAppCloudAdapter = WhatsAppCloudAdapter_1 = class WhatsAppCloudAdapter {
     async sendTemplate(to, template, variables, credentials, options) {
         const recipient = (0, whatsapp_cloud_1.toCloudRecipient)(to);
         if (!recipient)
-            return { success: false, error: '수신자 번호가 비어 있다' };
+            return { success: false, error: RECIPIENT_ERROR };
         if (!template.name || !template.language) {
             return { success: false, error: '템플릿 이름 · 언어가 비어 있다' };
+        }
+        if ((0, whatsapp_cloud_1.isBsuid)(recipient) && (0, whatsapp_cloud_1.isAuthenticationTemplate)(template)) {
+            return { success: false, error: '번호 없는 고객(BSUID)에게는 인증 템플릿을 보낼 수 없다(Meta 131062)' };
         }
         const opaque = options?.bizOpaqueCallbackData;
         if (opaque && opaque.length > whatsapp_cloud_1.BIZ_OPAQUE_CALLBACK_DATA_MAX_LENGTH) {

@@ -5,6 +5,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.BIZ_OPAQUE_CALLBACK_DATA_MAX_LENGTH = void 0;
 exports.isMarketingTemplate = isMarketingTemplate;
+exports.isAuthenticationTemplate = isAuthenticationTemplate;
 exports.encodeCloudTemplateId = encodeCloudTemplateId;
 exports.parseCloudTemplateId = parseCloudTemplateId;
 exports.toCloudRecipient = toCloudRecipient;
@@ -12,9 +13,17 @@ exports.bodyComponentsFromVariables = bodyComponentsFromVariables;
 exports.buildTextPayload = buildTextPayload;
 exports.buildMediaPayload = buildMediaPayload;
 exports.buildTemplatePayload = buildTemplatePayload;
+const bsuid_1 = require("./bsuid");
 /** Meta 카테고리가 마케팅인가(대소문자 무시). 모르면 false — 마케팅 전용 경로로 보내지 않는다. */
 function isMarketingTemplate(template) {
     return template.category?.trim().toUpperCase() === 'MARKETING';
+}
+/**
+ * BSUID 수신자에게 보낼 수 없는 템플릿인가 — Meta 는 인증 템플릿(1탭 · 0탭 · 코드 복사)을 BSUID 로 받지
+ * 않는다(131062). 카테고리를 모르면 false — 보내 보고 Meta 의 답을 그대로 돌려준다.
+ */
+function isAuthenticationTemplate(template) {
+    return template.category?.trim().toUpperCase() === 'AUTHENTICATION';
 }
 const TEMPLATE_ID_PREFIX = 'cloud:';
 /**
@@ -34,9 +43,18 @@ function parseCloudTemplateId(templateId) {
         return null;
     return { language: rest.slice(0, separator), name: rest.slice(separator + 1) };
 }
-/** `whatsapp:+6281..` · `+6281..` · `6281..` → `6281..`(Cloud API 수신자 형식). 숫자가 없으면 `null`. */
+/**
+ * 고객 식별자 → Cloud API 수신자. `whatsapp:+6281..` · `+6281..` · `6281..` → `6281..`, `whatsapp:<BSUID>` →
+ * `<BSUID>`(그대로 — Meta 는 바뀐 값을 거절한다). 숫자가 없거나 BSUID 가 아닌 글자가 섞였으면 `null` —
+ * 숫자만 골라 보내면 BSUID 의 숫자가 남의 번호가 된다(AXRND-507).
+ */
 function toCloudRecipient(to) {
-    const digits = to.replace(/^whatsapp:/i, '').replace(/\D/g, '');
+    const rest = to.replace(/^whatsapp:/i, '').trim();
+    if ((0, bsuid_1.isBsuid)(rest))
+        return rest;
+    if (/[A-Za-z]/.test(rest))
+        return null;
+    const digits = rest.replace(/\D/g, '');
     return digits || null;
 }
 /**
@@ -61,12 +79,14 @@ function bodyComponentsFromVariables(variables) {
  * 않고 실패로 돌려준다(AXRND-506).
  */
 exports.BIZ_OPAQUE_CALLBACK_DATA_MAX_LENGTH = 512;
+/** `to` 는 `toCloudRecipient` 결과 — 번호(숫자) 또는 BSUID. BSUID 는 `to` 대신 `recipient` 로 싣는다. */
 function envelope(to, extra) {
     const replyTo = extra.replyToExternalId;
     return {
         messaging_product: 'whatsapp',
         recipient_type: 'individual',
-        to,
+        // 둘 다 실으면 Meta 는 `to` 를 쓴다 — 하나만 싣는다.
+        ...((0, bsuid_1.isBsuid)(to) ? { recipient: to } : { to }),
         // Twilio 시절 메시지(SM…)에 답장하면 Meta 가 거절한다 — 그때는 답장 표시만 빼고 보낸다.
         ...(replyTo && replyTo.startsWith('wamid.') ? { context: { message_id: replyTo } } : {}),
         ...(extra.messagingAccountId ? { messaging_account_id: extra.messagingAccountId } : {}),

@@ -12,6 +12,7 @@ import {
   parseUserPreferencesChange,
   type UserPreferenceHookEvent,
 } from './user-preference-events';
+import { toWhatsAppUserAddress } from './bsuid';
 import { toWhatsAppAddress, type EntryContext } from './webhook-values';
 
 /**
@@ -25,6 +26,9 @@ import { toWhatsAppAddress, type EntryContext } from './webhook-values';
  * Twilio 는 고객을 `whatsapp:+<E164>` 로 준다. Cloud API 는 `+` 없는 숫자열(`wa_id`)을 준다. 그대로
  * 흘리면 같은 고객이 공급사를 바꾸는 순간 새 대화가 된다. 그래서 대화 id · 연락처 · 비즈니스 번호를 모두
  * `whatsapp:+<숫자>` 로 접는다 — 번호를 전환해도 기존 대화가 이어진다.
+ *
+ * 번호를 주지 않는 고객(사용자 이름 · BSUID 전용)은 `whatsapp:<BSUID>` 다 — Twilio 가 그 고객을 준 모양과
+ * 같다(`./bsuid`, AXRND-507).
  */
 
 export interface CloudWebhookEvent {
@@ -57,6 +61,11 @@ export interface SkippedCloudItem {
   reason: string;
   field?: string;
   messageType?: string;
+  /**
+   * 건너뛴 항목의 최상위 키 이름(값은 싣지 않는다). 모양을 모르는 항목을 다음에 다룰 수 있게 남긴다.
+   * @since 1.21.0
+   */
+  keys?: string[];
 }
 
 export interface CloudWebhookParseResult {
@@ -156,7 +165,7 @@ function parseMessagesValue(value: MessagesValue, entry: EntryContext, result: C
     if ('skip' in parsed) {
       result.skipped.push(parsed.skip);
     } else {
-      const contact = contactOf(value.contacts, (raw as { from?: unknown }).from);
+      const contact = contactOf(value.contacts, parsed.event.contactIdentifier);
       result.events.push({
         event: parsed.event,
         phoneNumberId,
@@ -188,6 +197,8 @@ function parseMessagesValue(value: MessagesValue, entry: EntryContext, result: C
 interface InboundRecord {
   id?: unknown;
   from?: unknown;
+  /** 고객 BSUID. 번호를 줄 수 있어도 늘 온다(Meta 문서). */
+  from_user_id?: unknown;
   timestamp?: unknown;
   type?: unknown;
   context?: { id?: unknown; forwarded?: unknown; frequently_forwarded?: unknown };
@@ -206,6 +217,7 @@ interface InboundRecord {
   location?: { latitude?: unknown; longitude?: unknown; name?: unknown; address?: unknown };
   contacts?: unknown;
   referral?: Record<string, unknown>;
+  system?: { type?: unknown };
   errors?: unknown;
 }
 
@@ -230,10 +242,20 @@ function parseInbound(
   const id = nonEmpty(record.id);
   if (!id) return { skip: { reason: '메시지 id 없음', messageType } };
 
-  // 사용자 이름(BSUID)만 있는 고객은 `from`(전화번호) 없이 올 수 있다. 필드 이름 · 모양은 아직 우리
-  // 번호에서 관측되지 않았다 — 추측해 저장하지 않고 건너뛰어 로그로 모양을 먼저 본다.
-  const contact = toWhatsAppAddress(record.from);
-  if (!contact) return { skip: { reason: 'from(전화번호) 없음 — BSUID 전용 고객일 수 있음', messageType } };
+  // 번호가 있으면 번호, 없으면 BSUID(`from_user_id`)로 고객을 가리킨다. Twilio 가 같은 고객을 준 모양과
+  // 같다 — 전환 전 Twilio 로 열린 대화에 이어 붙는다(AXRND-507). 둘 다 없으면 키 이름만 남기고 건너뛴다.
+  const phone = toWhatsAppAddress(record.from);
+  const userAddress = toWhatsAppUserAddress(record.from_user_id);
+  const contact = phone ?? userAddress;
+  if (!contact) {
+    return { skip: { reason: 'from · from_user_id 없음', messageType, keys: Object.keys(record).sort() } };
+  }
+  // 번호 없이 BSUID 만 바뀌었다는 알림(`user_changed_user_id`). 식별자를 옮기는 일은 아직 하지 않는다 —
+  // 빈 메시지로 저장하지 않고 건너뛴다.
+  if (!phone && messageType === 'system') {
+    const systemType = typeof record.system?.type === 'string' ? record.system.type : 'unknown';
+    return { skip: { reason: 'BSUID 고객 시스템 메시지 — 식별자 갱신 미구현', messageType: `system:${systemType}` } };
+  }
 
   const timestamp = epochSecondsToDate(record.timestamp) ?? new Date();
   const contactName = names.get(contact);
@@ -275,7 +297,8 @@ function parseInbound(
     metadata: {
       provider: 'meta_cloud',
       ...(phoneNumberId ? { phoneNumberId } : {}),
-      waId: contact.replace(/^whatsapp:\+/, ''),
+      ...(phone ? { waId: phone.replace(/^whatsapp:\+/, '') } : {}),
+      ...(typeof record.from_user_id === 'string' && userAddress ? { userId: record.from_user_id } : {}),
       messageType,
       ...content.metadata,
       ...(referral ? { referral } : {}),
@@ -458,27 +481,27 @@ function referralOf(raw: Record<string, unknown> | undefined): CtwaReferral | un
 }
 
 /**
- * 발신자 이름은 메시지 항목이 아니라 같은 `value` 의 `contacts[]` 에 온다. `wa_id` 로 짝짓는다 — 배열
- * 위치로 짝지으면 틀린 이름이 저장되고, 대화 이름은 한번 채우면 덮지 않으므로 영구히 남는다.
+ * 발신자 이름은 메시지 항목이 아니라 같은 `value` 의 `contacts[]` 에 온다. 메시지의 고객 식별자(번호 또는
+ * BSUID)로 짝짓는다 — 배열 위치로 짝지으면 틀린 이름이 저장되고, 대화 이름은 한번 채우면 덮지 않으므로
+ * 영구히 남는다.
  */
-/** 메시지를 보낸 고객의 `contacts[]` 항목(`wa_id` 로 짝짓는다). 없으면 null. */
-function contactOf(contacts: unknown, from: unknown): unknown {
-  const address = toWhatsAppAddress(from);
-  if (!address) return null;
-  return arrayOf(contacts).find((c) => toWhatsAppAddress((c as { wa_id?: unknown } | null)?.wa_id) === address) ?? null;
+function addressesOfContact(contact: unknown): string[] {
+  const { wa_id: waId, user_id: userId } = (contact ?? {}) as { wa_id?: unknown; user_id?: unknown };
+  return [toWhatsAppAddress(waId), toWhatsAppUserAddress(userId)].filter((a): a is string => a !== null);
+}
+
+/** 메시지를 보낸 고객의 `contacts[]` 항목. 없으면 null. */
+function contactOf(contacts: unknown, address: string): unknown {
+  return arrayOf(contacts).find((c) => addressesOfContact(c).includes(address)) ?? null;
 }
 
 function contactNamesOf(contacts: unknown): Map<string, string> {
   const names = new Map<string, string>();
   for (const contact of arrayOf(contacts)) {
-    const { wa_id: waId, profile } = (contact ?? {}) as {
-      wa_id?: unknown;
-      profile?: { name?: unknown } | null;
-    };
-    const address = toWhatsAppAddress(waId);
-    const name = profile?.name;
-    if (address && typeof name === 'string' && name.trim() !== '' && !names.has(address)) {
-      names.set(address, name);
+    const name = ((contact ?? {}) as { profile?: { name?: unknown } | null }).profile?.name;
+    if (typeof name !== 'string' || name.trim() === '') continue;
+    for (const address of addressesOfContact(contact)) {
+      if (!names.has(address)) names.set(address, name);
     }
   }
   return names;
@@ -492,6 +515,8 @@ interface StatusRecord {
   id?: unknown;
   status?: unknown;
   recipient_id?: unknown;
+  /** 받는 고객의 BSUID. 번호로 보냈어도 온다. 번호(`recipient_id`)는 BSUID 로 보냈으면 빠질 수 있다. */
+  recipient_user_id?: unknown;
   errors?: unknown;
   biz_opaque_callback_data?: unknown;
 }
@@ -504,7 +529,9 @@ function parseStatus(raw: unknown): NormalizedWebhookEvent | null {
   if (!id || !status) return null;
 
   const error = firstError(record.errors);
-  const recipient = toWhatsAppAddress(record.recipient_id) ?? '';
+  // 상태는 메시지 id 로 맞춘다. 고객 식별자는 훅에 넘기는 값이다 — 수신과 같은 순서(번호 → BSUID).
+  const recipient =
+    toWhatsAppAddress(record.recipient_id) ?? toWhatsAppUserAddress(record.recipient_user_id) ?? '';
   // 보낼 때 실은 값 그대로 돌아온다(sent · delivered · read 실측 12-18, MM API 포함). 다듬지 않는다 — 호스트가 대조한다.
   const opaque =
     typeof record.biz_opaque_callback_data === 'string' && record.biz_opaque_callback_data !== ''

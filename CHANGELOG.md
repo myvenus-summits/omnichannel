@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.21.0] - 2026-12-18
+
+### Added
+
+- WhatsApp Cloud API 의 번호 없는 고객(사용자 이름 · BSUID 전용)을 받고 답한다. 1.20.0 까지는 이 고객의 메시지를 저장하지 않고 건너뛰었다 — MD prod 에서 Twilio 로는 받던 문의가 Cloud 경로에서만 사라지는 것을 병행 대조로 확인했다(12-17 2건). (AXRND-507)
+  - 수신: `from` 이 없으면 `messages[].from_user_id` 로 고객을 `whatsapp:<BSUID>` 로 가리킨다(`channelConversationId` · `contactIdentifier`). Twilio 가 같은 고객을 `From` 에 실어 준 모양과 같아서, 번호를 Cloud 로 바꿔도 Twilio 때 대화에 이어진다. 이름은 `contacts[]` 를 `wa_id` 또는 `user_id` 로 짝지어 찾는다. 메시지 `metadata.userId` 에 BSUID 를 싣고, 번호가 없으면 `waId` 를 싣지 않는다.
+  - 번호가 있는 고객은 그대로 `whatsapp:+<숫자>` 다(BSUID 는 `metadata.userId` 에만).
+  - 발송: 수신자가 `whatsapp:<BSUID>` 면 몸통에 `to` 대신 `recipient` 를 싣는다. 인증 템플릿(카테고리 `AUTHENTICATION`)은 BSUID 에게 보내지 않고 실패로 돌려준다(Meta 131062). `classifyWhatsAppError(131062)` = `invalid_recipient`.
+  - 상태: `recipient_id`(번호)가 없으면 `recipient_user_id` 로 `contactIdentifier` 를 채운다. 상태 갱신은 예전처럼 메시지 id 로 맞춘다.
+  - 루트 export `isBsuid` · `bsuidOfAddress` — 호스트가 `whatsapp:<BSUID>` 를 번호로 읽지 않게 가를 때 쓴다.
+- 건너뛴 Cloud 항목(`SkippedCloudItem.keys`)에 최상위 키 이름을 싣고 경고 로그에 `keys=…` 로 남긴다(값은 싣지 않는다).
+
+### Fixed
+
+- Cloud 발송 수신자 변환이 숫자만 골라냈다 — `whatsapp:MY.1777…` 같은 BSUID 식별자가 번호 `1777…` 로 바뀌어 다른 번호로 갈 수 있었다. 이제 BSUID 는 그대로, BSUID 가 아닌데 글자가 섞인 식별자는 보내지 않고 실패로 돌려준다.
+
+### 소비처가 알아야 할 것
+
+- 번호 없는 고객은 BSUID 변경 알림(`system` · `user_changed_user_id`)이 오면 아직 식별자를 옮기지 않는다 — 건너뛴 항목 로그로만 남는다.
+- 호스트가 `contactIdentifier` 에서 번호를 뽑는 곳(환자 자동 생성 등)은 `bsuidOfAddress(...) !== null` 로 먼저 가른다 — 숫자만 고르면 BSUID 숫자가 번호로 저장된다.
+- BSUID 는 비즈니스 포트폴리오마다 다르다. 다른 포트폴리오의 번호로 보내면 Meta 가 거절한다.
+
 ## [1.20.0] - 2026-12-18
 
 ### Added

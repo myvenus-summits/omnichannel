@@ -11,6 +11,7 @@ describe('classifyWhatsAppError', () => {
     [131056, 'rate_limited'],
     [63024, 'invalid_recipient'],
     [131026, 'invalid_recipient'],
+    [131062, 'invalid_recipient'],
     [132001, 'template_error'],
     [131050, 'user_opted_out'],
     [131042, 'payment_required'],

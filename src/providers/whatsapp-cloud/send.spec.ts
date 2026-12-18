@@ -4,6 +4,7 @@ import {
   buildTemplatePayload,
   buildTextPayload,
   encodeCloudTemplateId,
+  isAuthenticationTemplate,
   isMarketingTemplate,
   parseCloudTemplateId,
   toCloudRecipient,
@@ -19,6 +20,57 @@ describe('toCloudRecipient', () => {
   it('숫자가 없으면 null', () => {
     expect(toCloudRecipient('')).toBeNull();
     expect(toCloudRecipient('whatsapp:')).toBeNull();
+  });
+
+  // AXRND-507 — 숫자만 골라내면 `whatsapp:MY.1777…` 이 번호 `1777…` 이 되어 남에게 간다.
+  it('whatsapp:<BSUID> 는 BSUID 그대로 — parent BSUID 도', () => {
+    expect(toCloudRecipient('whatsapp:US.13491208655302741918')).toBe('US.13491208655302741918');
+    expect(toCloudRecipient('whatsapp:US.ENT.11815799212886844830')).toBe('US.ENT.11815799212886844830');
+    expect(toCloudRecipient('US.13491208655302741918')).toBe('US.13491208655302741918');
+  });
+
+  it('BSUID 가 아닌데 글자가 섞였으면 null — 숫자만 골라 보내지 않는다', () => {
+    expect(toCloudRecipient('whatsapp:us.13491208655302741918')).toBeNull();
+    expect(toCloudRecipient('whatsapp:MY.1777-5260')).toBeNull();
+    expect(toCloudRecipient('whatsapp:abc123')).toBeNull();
+    expect(toCloudRecipient('instagram:17841400000000000')).toBeNull();
+  });
+});
+
+describe('BSUID 수신자 (AXRND-507)', () => {
+  const BSUID = 'US.13491208655302741918';
+
+  it('본문 · 미디어 · 템플릿 모두 to 대신 recipient 하나만 싣는다', () => {
+    const text = buildTextPayload(BSUID, 'Halo');
+    expect(text).toMatchObject({ messaging_product: 'whatsapp', recipient_type: 'individual', recipient: BSUID });
+    expect(text).not.toHaveProperty('to');
+
+    const media = buildMediaPayload(BSUID, 'image', 'https://cdn.example/a.jpg', undefined);
+    expect(media).toMatchObject({ recipient: BSUID, type: 'image' });
+    expect(media).not.toHaveProperty('to');
+
+    const template = buildTemplatePayload(BSUID, { name: 'promo', language: 'id' }, {});
+    expect(template).toMatchObject({ recipient: BSUID, type: 'template' });
+    expect(template).not.toHaveProperty('to');
+  });
+
+  it('번호는 예전처럼 to', () => {
+    const payload = buildTextPayload('12025550142', 'Halo');
+    expect(payload).toMatchObject({ to: '12025550142' });
+    expect(payload).not.toHaveProperty('recipient');
+  });
+
+  it('답장 표시 · 메시징 계정은 BSUID 수신자에도 그대로', () => {
+    expect(
+      buildTextPayload(BSUID, 'x', { replyToExternalId: 'wamid.ABC', messagingAccountId: '2692272894534456' }),
+    ).toMatchObject({ recipient: BSUID, context: { message_id: 'wamid.ABC' }, messaging_account_id: '2692272894534456' });
+  });
+
+  it('isAuthenticationTemplate: 대소문자 · 공백 무시, 모르면 false', () => {
+    expect(isAuthenticationTemplate({ category: 'AUTHENTICATION' })).toBe(true);
+    expect(isAuthenticationTemplate({ category: ' authentication ' })).toBe(true);
+    expect(isAuthenticationTemplate({ category: 'UTILITY' })).toBe(false);
+    expect(isAuthenticationTemplate({})).toBe(false);
   });
 });
 
