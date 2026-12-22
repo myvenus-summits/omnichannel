@@ -151,7 +151,7 @@ function cloudHarness(): Harness {
     if (failure === 'server') return json(500, { error: { code: 2, message: 'Service temporarily unavailable' } });
     const url = new URL(String(input));
     const method = init?.method ?? 'GET';
-    if (url.pathname === '/v21.0/111/message_templates') {
+    if (url.pathname === '/v27.0/111/message_templates') {
       if (method === 'GET') return json(200, { data: [...items.values()] });
       if (method === 'POST') {
         const body = JSON.parse(String(init?.body));

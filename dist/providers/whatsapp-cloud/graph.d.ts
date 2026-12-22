@@ -5,7 +5,7 @@
  * 받고 결과는 값으로 돌려준다. SaaS CRM(summits-crm `packages/channel-providers`)이 재개되면 이 폴더를
  * 그대로 떼어 공용 패키지로 옮길 수 있게 하려는 경계다(AXRND-188 결정 12-10).
  */
-export declare const DEFAULT_GRAPH_API_VERSION = "v21.0";
+export declare const DEFAULT_GRAPH_API_VERSION = "v27.0";
 /** 호출 하나의 상한. Meta 는 발송 응답을 보통 1초 안에 준다. 10초면 장애로 본다. */
 export declare const GRAPH_TIMEOUT_MS = 10000;
 export declare function graphRoot(version?: string): string;

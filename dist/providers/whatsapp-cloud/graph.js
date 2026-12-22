@@ -11,7 +11,7 @@ exports.GRAPH_TIMEOUT_MS = exports.DEFAULT_GRAPH_API_VERSION = void 0;
 exports.graphRoot = graphRoot;
 exports.callGraph = callGraph;
 exports.formatGraphError = formatGraphError;
-exports.DEFAULT_GRAPH_API_VERSION = 'v21.0';
+exports.DEFAULT_GRAPH_API_VERSION = 'v27.0';
 const GRAPH_HOST = 'https://graph.facebook.com';
 /** 호출 하나의 상한. Meta 는 발송 응답을 보통 1초 안에 준다. 10초면 장애로 본다. */
 exports.GRAPH_TIMEOUT_MS = 10_000;

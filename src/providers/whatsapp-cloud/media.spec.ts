@@ -23,7 +23,7 @@ describe('downloadWhatsAppMedia', () => {
     const result = await downloadWhatsAppMedia('1479537139650973', TOKEN, { fetchImpl });
 
     expect(result).toEqual({ data: Buffer.from(bytes), mimeType: 'image/jpeg' });
-    expect(fetchImpl.mock.calls[0][0]).toBe('https://graph.facebook.com/v21.0/1479537139650973');
+    expect(fetchImpl.mock.calls[0][0]).toBe('https://graph.facebook.com/v27.0/1479537139650973');
     expect(fetchImpl.mock.calls[0][1].headers.authorization).toBe(`Bearer ${TOKEN}`);
     expect(fetchImpl.mock.calls[1][0]).toBe('https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1');
     expect(fetchImpl.mock.calls[1][1].headers.authorization).toBe(`Bearer ${TOKEN}`);
@@ -149,7 +149,7 @@ describe('isMetaMediaUrl', () => {
     ['https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1', true],
     ['https://scontent.xx.fbcdn.net/v/t1/a.jpg', true],
     ['https://mmg.whatsapp.net/d/f/a.enc', true],
-    ['https://graph.facebook.com/v21.0/x', true],
+    ['https://graph.facebook.com/v27.0/x', true],
     ['http://lookaside.fbsbx.com/x', false],
     ['https://lookaside.fbsbx.com.attacker.example/x', false],
     ['https://fbsbx.com.attacker.example/x', false],

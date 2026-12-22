@@ -28,7 +28,7 @@ export interface WhatsAppCloudTemplateAccount {
   messagingAccountId: string;
   /** 헤더 이미지 업로드(Resumable Upload API `/{app-id}/uploads`)에만 쓴다. 이미지 없는 템플릿은 없어도 된다. */
   appId?: string;
-  /** @default 'v21.0' */
+  /** @default 'v27.0' */
   graphApiVersion?: string;
 }
 

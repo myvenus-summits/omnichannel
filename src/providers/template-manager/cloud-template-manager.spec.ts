@@ -4,7 +4,7 @@ import { TemplateCredentialError, TemplateInputError, TemplateProviderError } fr
 /** Cloud API 쪽 동작. 응답 모양은 12-10 실응답(읽기 전용)과 Meta 문서에 맞췄다. */
 
 const MA = '111';
-const ROOT = 'https://graph.facebook.com/v21.0';
+const ROOT = 'https://graph.facebook.com/v27.0';
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 9]);
 
@@ -39,7 +39,7 @@ function setup(routes: Route[], account: Partial<{ appId: string; graphApiVersio
 const listRoute =
   (pages: unknown[][]): Route =>
   (url, init) => {
-    if ((init.method ?? 'GET') !== 'GET' || url.pathname !== `/v21.0/${MA}/message_templates`) return undefined;
+    if ((init.method ?? 'GET') !== 'GET' || url.pathname !== `/v27.0/${MA}/message_templates`) return undefined;
     const page = Number(url.searchParams.get('after') ?? '0');
     const next = page + 1 < pages.length ? `${ROOT}/${MA}/message_templates?limit=100&after=${page + 1}` : undefined;
     return json(200, { data: pages[page] ?? [], ...(next ? { paging: { next } } : {}) });
@@ -48,7 +48,7 @@ const listRoute =
 const createRoute =
   (respond: (body: Record<string, unknown>) => Response): Route =>
   (url, init) =>
-    init.method === 'POST' && url.pathname === `/v21.0/${MA}/message_templates`
+    init.method === 'POST' && url.pathname === `/v27.0/${MA}/message_templates`
       ? respond(JSON.parse(String(init.body)))
       : undefined;
 
@@ -161,7 +161,7 @@ describe('WhatsAppCloudTemplateManager — 단건 · 상태 · 삭제는 이 계
   it('다른 계정의 id 는 없는 것으로 본다 — id 로 바로 읽지 않는다', async () => {
     const { manager, calls } = setup([listRoute([[node('1')]])]);
     await expect(manager.get('999')).resolves.toBeNull();
-    expect(calls.every((call) => new URL(call.url).pathname === `/v21.0/${MA}/message_templates`)).toBe(true);
+    expect(calls.every((call) => new URL(call.url).pathname === `/v27.0/${MA}/message_templates`)).toBe(true);
   });
 
   it('getReview 는 없으면 deleted, submitForReview 는 지금 상태를 돌려주고 없으면 404 오류', async () => {
@@ -293,11 +293,11 @@ describe('WhatsAppCloudTemplateManager — 헤더 이미지 생성', () => {
   const sessionRoute =
     (response: Response = json(200, { id: 'upload:MTphdHRhY2htZW50' })): Route =>
     (url, init) =>
-      init.method === 'POST' && url.pathname === '/v21.0/777/uploads' ? response : undefined;
+      init.method === 'POST' && url.pathname === '/v27.0/777/uploads' ? response : undefined;
   const bytesRoute =
     (response: Response = json(200, { h: '4::aW1hZ2U=' })): Route =>
     (url, init) =>
-      init.method === 'POST' && url.pathname === '/v21.0/upload:MTphdHRhY2htZW50' ? response : undefined;
+      init.method === 'POST' && url.pathname === '/v27.0/upload:MTphdHRhY2htZW50' ? response : undefined;
 
   it('이미지를 받아 업로드 세션 → 바이트 업로드 → handle 을 헤더 예시로 싣는다', async () => {
     const { manager, calls } = setup(
@@ -320,9 +320,9 @@ describe('WhatsAppCloudTemplateManager — 헤더 이미지 생성', () => {
 
     expect(calls.map((call) => `${call.method} ${new URL(call.url).hostname}${new URL(call.url).pathname}`)).toEqual([
       'GET cdn.example.com/banners/New%20Year.jpeg',
-      'POST graph.facebook.com/v21.0/777/uploads',
-      'POST graph.facebook.com/v21.0/upload:MTphdHRhY2htZW50',
-      'POST graph.facebook.com/v21.0/111/message_templates',
+      'POST graph.facebook.com/v27.0/777/uploads',
+      'POST graph.facebook.com/v27.0/upload:MTphdHRhY2htZW50',
+      'POST graph.facebook.com/v27.0/111/message_templates',
     ]);
     expect(calls[0].headers).not.toHaveProperty('authorization');
     const session = new URL(calls[1].url).searchParams;
