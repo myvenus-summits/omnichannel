@@ -6,7 +6,7 @@
  * 그대로 떼어 공용 패키지로 옮길 수 있게 하려는 경계다(AXRND-188 결정 12-10).
  */
 
-export const DEFAULT_GRAPH_API_VERSION = 'v21.0';
+export const DEFAULT_GRAPH_API_VERSION = 'v27.0';
 
 const GRAPH_HOST = 'https://graph.facebook.com';
 

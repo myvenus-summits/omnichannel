@@ -68,7 +68,7 @@ export interface WhatsAppCloudConfig {
      * `createTemplateManager` 의 Cloud 계정에 넘긴다. @since 1.14.0
      */
     appId?: string;
-    /** @default 'v21.0' */
+    /** @default 'v27.0' */
     graphApiVersion?: string;
     /**
      * 마케팅 템플릿을 Marketing Messages API(`POST /{phone_number_id}/marketing_messages`)로 보낸다. 앱 단위.

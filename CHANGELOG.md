@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.21.1] - 2026-12-22
+
+### Changed
+
+- WhatsApp Cloud 호출의 기본 Graph API 버전을 `v21.0` 에서 `v27.0` 으로 올렸다(`DEFAULT_GRAPH_API_VERSION`). v21.0 은 2027-01-21 에 끝난다. 발송 · 마케팅 메시지 · 템플릿 조회 · 생성 · 이미지 업로드 · 미디어 내려받기가 이 값을 쓴다. (AXRND-508)
+  - 동작은 바뀌지 않는다. 우리 앱(myvenus-crm · myderma-crm)은 v21.0 · v26.0 으로 불러도 Meta 가 이미 v27.0 으로 올려 처리하고 있다 — 응답 헤더 `facebook-api-version: v27.0` · `x-ad-api-version-warning: … auto-upgraded to v27.0`(2026-12-22 staging · 운영 토큰으로 확인). 주소의 버전을 실제 처리 버전과 맞추는 변경이다.
+
+### 소비처가 알아야 할 것
+
+- `whatsappCloud.graphApiVersion` · 템플릿 계정의 `graphApiVersion` 을 직접 준 호스트는 그 값이 그대로 쓰인다. 주지 않은 호스트만 주소가 v27.0 으로 바뀐다.
+
 ## [1.21.0] - 2026-12-18
 
 ### Added

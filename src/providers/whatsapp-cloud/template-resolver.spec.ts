@@ -231,6 +231,6 @@ describe('createTwilioMigratedTemplateResolver', () => {
     await resolve(SID, { '1': 'a', '2': 'b' }, { channelConfigId: 1, clinicId: 1 });
     await resolve(SID, { '1': 'a', '2': 'b' }, { channelConfigId: 2, clinicId: 2 });
     expect(calls).toHaveLength(4);
-    expect(calls[3].url).toMatch(/graph\.facebook\.com\/v21\.0\/3000\//);
+    expect(calls[3].url).toMatch(/graph\.facebook\.com\/v27\.0\/3000\//);
   });
 });

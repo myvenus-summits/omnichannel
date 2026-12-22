@@ -19,7 +19,7 @@ describe('WhatsAppCloudAdapter', () => {
   let errorSpy: jest.SpyInstance;
 
   const moduleOptions = {
-    whatsappCloud: { accessToken: 'module-token', appSecret: 's', graphApiVersion: 'v21.0' },
+    whatsappCloud: { accessToken: 'module-token', appSecret: 's', graphApiVersion: 'v27.0' },
   } as OmnichannelModuleOptions;
   const channel = { whatsappProvider: 'meta_cloud' as const, whatsappCloud: { phoneNumberId: '106540352242922' } };
 
@@ -44,7 +44,7 @@ describe('WhatsAppCloudAdapter', () => {
 
       expect(result).toEqual({ success: true, channelMessageId: 'wamid.HBg1' });
       const [url, init] = fetchSpy.mock.calls[0];
-      expect(url).toBe('https://graph.facebook.com/v21.0/106540352242922/messages');
+      expect(url).toBe('https://graph.facebook.com/v27.0/106540352242922/messages');
       expect(init.method).toBe('POST');
       expect(init.headers.authorization).toBe('Bearer module-token');
       expect(sentBody()).toMatchObject({ to: '12025550142', type: 'text', text: { body: 'Halo' } });
@@ -59,7 +59,7 @@ describe('WhatsAppCloudAdapter', () => {
       });
 
       expect(fetchSpy.mock.calls[0][1].headers.authorization).toBe('Bearer channel-token');
-      expect(fetchSpy.mock.calls[0][0]).toBe('https://graph.facebook.com/v21.0/P/messages');
+      expect(fetchSpy.mock.calls[0][0]).toBe('https://graph.facebook.com/v27.0/P/messages');
     });
 
     it('이미지 · 파일은 link 로 보낸다', async () => {
@@ -335,7 +335,7 @@ describe('WhatsAppCloudAdapter', () => {
       const result = await adapter.sendTemplate('6281200000001', promo, { '1': 'Budi' }, channel);
 
       expect(result).toEqual({ success: true, channelMessageId: 'wamid.MM1' });
-      expect(sentUrl()).toBe('https://graph.facebook.com/v21.0/106540352242922/marketing_messages');
+      expect(sentUrl()).toBe('https://graph.facebook.com/v27.0/106540352242922/marketing_messages');
       expect(sentBody()).toMatchObject({ messaging_product: 'whatsapp', type: 'template', product_policy: 'CLOUD_API_FALLBACK' });
       expect(sentBody().template).toEqual({
         name: 'promo_desember',
@@ -363,7 +363,7 @@ describe('WhatsAppCloudAdapter', () => {
       fetchSpy.mockResolvedValueOnce(okSend());
       const adapter = new WhatsAppCloudAdapter(mmOptions);
       await adapter.sendTemplate('1', { name: 'booking_reminder', language: 'id', category }, {}, channel);
-      expect(sentUrl()).toBe('https://graph.facebook.com/v21.0/106540352242922/messages');
+      expect(sentUrl()).toBe('https://graph.facebook.com/v27.0/106540352242922/messages');
       expect(sentBody()).not.toHaveProperty('product_policy');
     });
 
