@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.22.0] - 2026-12-23
+
+### Changed
+
+- Twilio 수신(`POST /webhooks/twilio`) · 상태 콜백(`POST /webhooks/twilio/status`)이 서명(`X-Twilio-Signature`) 또는 검증할 토큰이 없는 요청을 환경과 무관하게 401 로 거부한다. 1.21.1 까지는 `NODE_ENV=production` 에서만 거부해서, staging 처럼 밖에서 닿는 비운영 환경이 서명 없는 요청으로 대화 · 메시지를 만들었다(12-23 mywave staging 에서 재현). (MW-387)
+  - 운영 동작은 바뀌지 않는다 — 운영은 이미 거부하고 있었다.
+  - 서명이 있는데 틀린 요청은 예전처럼 어느 환경에서나 401 이다.
+
+### Added
+
+- 모듈 옵션 `allowUnsignedTwilioWebhooks`(기본 `false`) — 서명 없는 Twilio 웹훅을 받는다. 로컬 개발 전용이고 `NODE_ENV=production` 에서는 켜도 무시한다.
+
+### 소비처가 알아야 할 것
+
+- staging · 로컬에서 서명 없이 Twilio 웹훅을 흉내 내던 호출(curl · QA 스크립트)은 401 이 된다. 그 번호의 토큰으로 서명을 붙이거나(`twilio` 의 `getExpectedTwilioSignature(authToken, url, body)` — url 은 `appUrl` + 경로), 로컬이면 `allowUnsignedTwilioWebhooks: true` 를 준다.
+- Twilio 토큰이 없는 비운영 환경(공용 `twilio.authToken` 도 병원별 토큰도 없음)은 서명이 붙은 진짜 웹훅도 401 이 된다 — 검증할 수 없는 요청은 받지 않는다.
+- 핀을 올리기 전에 호스트별로 볼 것(12-23 조사):
+  - datahub-server — `docs/external/pg-qa-test.md` · `pg-demo-checklist.md` 의 staging 결제 QA · 시연 절차가 서명 없는 curl 로 수신 웹훅을 친다. 핀을 올리는 PR 에서 그 절차를 서명 붙는 방식으로 바꾼다.
+  - myderma-server — staging 에 `APP_URL` · `TWILIO_AUTH_TOKEN` 이 주입돼 있지 않다. 병원별 토큰도 없으면 staging 의 Twilio 웹훅은 전부 401 이다.
+  - mywave-server — 걸리는 절차 없음.
+- 같은 라우트에 덧붙인 호스트 미들웨어(수신거부 키워드 등)는 컨트롤러보다 먼저 돈다. 이 변경은 컨트롤러의 저장만 막는다.
+
 ## [1.21.1] - 2026-12-22
 
 ### Changed

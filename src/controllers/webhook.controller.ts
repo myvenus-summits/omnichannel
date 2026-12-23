@@ -251,12 +251,24 @@ export class WebhookController {
         this.logger.warn('Invalid Twilio signature detected');
         throw new UnauthorizedException('Invalid Twilio signature');
       }
-    } else if (process.env['NODE_ENV'] === 'production') {
-      this.logger.error('Missing Twilio signature or auth token in production');
+    } else if (!this.allowsUnsignedTwilioWebhooks()) {
+      // 서명 또는 토큰이 없으면 환경과 무관하게 거부한다 (MW-387). 1.21.1 까지는 NODE_ENV=production 에서만
+      // 거부해서, staging 처럼 밖에서 닿는 비운영 환경이 서명 없는 요청으로 대화 · 메시지를 만들었다.
+      this.logger.error(
+        `Missing Twilio ${twilioSignature ? 'auth token' : 'signature'} — rejected (${webhookType})`,
+      );
       throw new UnauthorizedException('Twilio signature verification required');
     }
 
     return resolvedConfig;
+  }
+
+  /**
+   * 서명 없는 Twilio 웹훅을 받아도 되는가 — 호스트가 `allowUnsignedTwilioWebhooks: true` 를 준 로컬 개발만.
+   * 운영(NODE_ENV=production)에서는 옵션이 켜져 있어도 받지 않는다.
+   */
+  private allowsUnsignedTwilioWebhooks(): boolean {
+    return this.options?.allowUnsignedTwilioWebhooks === true && process.env['NODE_ENV'] !== 'production';
   }
 }
 

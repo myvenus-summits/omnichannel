@@ -35,5 +35,10 @@ export declare class WebhookController {
         success: boolean;
     }>;
     private resolveAndValidateTwilioSignature;
+    /**
+     * 서명 없는 Twilio 웹훅을 받아도 되는가 — 호스트가 `allowUnsignedTwilioWebhooks: true` 를 준 로컬 개발만.
+     * 운영(NODE_ENV=production)에서는 옵션이 켜져 있어도 받지 않는다.
+     */
+    private allowsUnsignedTwilioWebhooks;
 }
 //# sourceMappingURL=webhook.controller.d.ts.map
