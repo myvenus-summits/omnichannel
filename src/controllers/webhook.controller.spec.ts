@@ -1,6 +1,7 @@
 import { createHmac } from 'crypto';
-import { Logger } from '@nestjs/common';
+import { Logger, UnauthorizedException } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { getExpectedTwilioSignature } from 'twilio';
 import { WebhookController } from './webhook.controller';
 import type { WebhookService } from '../services/webhook.service';
 import type { OmnichannelModuleOptions } from '../interfaces';
@@ -279,6 +280,187 @@ describe('WebhookController — WhatsApp Cloud API', () => {
       const logged = errorSpy.mock.calls.map((c) => c.map(String).join(' ')).join('\n');
       expect(logged).toContain('opt-out write failed for whatsapp:+*******0142');
       expect(logged).not.toContain('12025550142');
+    });
+  });
+});
+
+/**
+ * Twilio 수신 · 상태 콜백의 서명 검증 (MW-387).
+ * 서명이나 토큰이 없으면 환경과 무관하게 401 이다 — 1.21.1 까지는 NODE_ENV=production 에서만 거부해
+ * staging 이 서명 없는 요청으로 대화 · 메시지를 만들었다.
+ */
+describe('WebhookController — Twilio 서명 검증', () => {
+  const APP_URL = 'https://api.example.test';
+  const GLOBAL_TOKEN = 'global-auth-token';
+  const CLINIC_TOKEN = 'clinic-auth-token';
+  const CLINIC_NUMBER = 'whatsapp:+15550000001';
+  const CUSTOMER = 'whatsapp:+15550000002';
+
+  const mockWebhookService = { handleTwilioWebhook: jest.fn() };
+  const resolver = jest.fn();
+  let errorSpy: jest.SpyInstance;
+  const savedEnv = process.env['NODE_ENV'];
+
+  const inboundBody = { From: CUSTOMER, To: CLINIC_NUMBER, Body: '안녕하세요 👋', MessageSid: 'SM0001' };
+  const statusBody = { From: CLINIC_NUMBER, To: CUSTOMER, MessageStatus: 'delivered', MessageSid: 'SM0002' };
+
+  const sign = (token: string, path: string, body: Record<string, string>) =>
+    getExpectedTwilioSignature(token, `${APP_URL}${path}`, body);
+
+  const requestOf = (body: unknown, signature?: string) =>
+    ({ headers: signature === undefined ? {} : { 'x-twilio-signature': signature }, body } as unknown as Request);
+
+  const controllerOf = (overrides: Partial<OmnichannelModuleOptions> = {}) =>
+    new WebhookController(
+      {
+        appUrl: APP_URL,
+        twilio: { accountSid: 'ACtest', authToken: GLOBAL_TOKEN },
+        webhookChannelResolver: resolver,
+        ...overrides,
+      } as unknown as OmnichannelModuleOptions,
+      mockWebhookService as unknown as WebhookService,
+    );
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    resolver.mockResolvedValue(null);
+    mockWebhookService.handleTwilioWebhook.mockResolvedValue(undefined);
+    errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    process.env['NODE_ENV'] = 'staging';
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    if (savedEnv === undefined) delete process.env['NODE_ENV'];
+    else process.env['NODE_ENV'] = savedEnv;
+  });
+
+  describe('올바른 서명', () => {
+    it('공용 토큰으로 서명한 수신을 처리한다', async () => {
+      const req = requestOf(inboundBody, sign(GLOBAL_TOKEN, '/webhooks/twilio', inboundBody));
+
+      await expect(controllerOf().handleTwilio(req, inboundBody as never)).resolves.toEqual({ success: true });
+      expect(mockWebhookService.handleTwilioWebhook).toHaveBeenCalledWith(inboundBody, null);
+    });
+
+    it('수신은 To(병원 번호)로 찾은 병원 토큰으로 검증하고 그 설정을 넘긴다', async () => {
+      const clinic = { clinicId: 7, twilio: { accountSid: 'ACclinic', authToken: CLINIC_TOKEN } };
+      resolver.mockImplementation(async (_channel: string, id: string) => (id === CLINIC_NUMBER ? clinic : null));
+      const req = requestOf(inboundBody, sign(CLINIC_TOKEN, '/webhooks/twilio', inboundBody));
+
+      await expect(controllerOf().handleTwilio(req, inboundBody as never)).resolves.toEqual({ success: true });
+      expect(resolver.mock.calls[0]).toEqual(['whatsapp', CLINIC_NUMBER]);
+      expect(mockWebhookService.handleTwilioWebhook).toHaveBeenCalledWith(inboundBody, clinic);
+    });
+
+    it('상태 콜백은 From(병원 번호)으로 찾은 병원 토큰으로 검증한다', async () => {
+      const clinic = { clinicId: 7, twilio: { accountSid: 'ACclinic', authToken: CLINIC_TOKEN } };
+      resolver.mockImplementation(async (_channel: string, id: string) => (id === CLINIC_NUMBER ? clinic : null));
+      const req = requestOf(statusBody, sign(CLINIC_TOKEN, '/webhooks/twilio/status', statusBody));
+
+      await expect(controllerOf().handleTwilioStatus(req, statusBody)).resolves.toEqual({ success: true });
+      expect(resolver.mock.calls[0]).toEqual(['whatsapp', CLINIC_NUMBER]);
+      expect(mockWebhookService.handleTwilioWebhook).toHaveBeenCalledWith(statusBody, clinic);
+    });
+
+    it('병원 조회가 실패하면 공용 토큰으로 검증한다', async () => {
+      resolver.mockRejectedValue(new Error('db down'));
+      const req = requestOf(inboundBody, sign(GLOBAL_TOKEN, '/webhooks/twilio', inboundBody));
+
+      await expect(controllerOf().handleTwilio(req, inboundBody as never)).resolves.toEqual({ success: true });
+    });
+  });
+
+  describe('거부 — 대화 · 메시지를 만들지 않는다', () => {
+    const expectRejected = async (run: Promise<unknown>) => {
+      await expect(run).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(mockWebhookService.handleTwilioWebhook).not.toHaveBeenCalled();
+    };
+
+    it.each(['staging', 'development', 'test', undefined])(
+      '서명 헤더가 없으면 NODE_ENV=%s 에서도 401',
+      async (env) => {
+        if (env === undefined) delete process.env['NODE_ENV'];
+        else process.env['NODE_ENV'] = env;
+
+        await expectRejected(controllerOf().handleTwilio(requestOf(inboundBody), inboundBody as never));
+        await expectRejected(controllerOf().handleTwilioStatus(requestOf(statusBody), statusBody));
+        expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Missing Twilio signature'));
+      },
+    );
+
+    it('서명 헤더가 빈 문자열이어도 401', async () => {
+      await expectRejected(controllerOf().handleTwilio(requestOf(inboundBody, ''), inboundBody as never));
+    });
+
+    it('다른 토큰으로 서명했으면 401', async () => {
+      const req = requestOf(inboundBody, sign('attacker-token', '/webhooks/twilio', inboundBody));
+      await expectRejected(controllerOf().handleTwilio(req, inboundBody as never));
+    });
+
+    it('본문이 바뀌었으면(서명은 원문 것) 401', async () => {
+      const signature = sign(GLOBAL_TOKEN, '/webhooks/twilio', inboundBody);
+      const tampered = { ...inboundBody, From: 'whatsapp:+15550000009' };
+      await expectRejected(controllerOf().handleTwilio(requestOf(tampered, signature), tampered as never));
+    });
+
+    it('수신 경로의 서명을 상태 경로에 쓰면 401', async () => {
+      const req = requestOf(inboundBody, sign(GLOBAL_TOKEN, '/webhooks/twilio', inboundBody));
+      await expectRejected(controllerOf().handleTwilioStatus(req, inboundBody));
+    });
+
+    it('서명은 있는데 검증할 토큰이 없으면 401 — 검증 없이 통과시키지 않는다', async () => {
+      const req = requestOf(inboundBody, sign(GLOBAL_TOKEN, '/webhooks/twilio', inboundBody));
+      await expectRejected(controllerOf({ twilio: undefined }).handleTwilio(req, inboundBody as never));
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('Missing Twilio auth token'));
+    });
+
+    it('옵션이 주입되지 않아도(undefined) 401', async () => {
+      const bare = new WebhookController(undefined, mockWebhookService as unknown as WebhookService);
+      await expectRejected(bare.handleTwilio(requestOf(inboundBody), inboundBody as never));
+    });
+  });
+
+  describe('allowUnsignedTwilioWebhooks (로컬 개발)', () => {
+    it('켜면 운영이 아닌 환경에서 서명 없는 요청을 받는다', async () => {
+      process.env['NODE_ENV'] = 'development';
+      const controller = controllerOf({ allowUnsignedTwilioWebhooks: true });
+
+      await expect(controller.handleTwilio(requestOf(inboundBody), inboundBody as never)).resolves.toEqual({
+        success: true,
+      });
+      expect(mockWebhookService.handleTwilioWebhook).toHaveBeenCalledTimes(1);
+    });
+
+    it('켜도 NODE_ENV=production 이면 401', async () => {
+      process.env['NODE_ENV'] = 'production';
+      const controller = controllerOf({ allowUnsignedTwilioWebhooks: true });
+
+      await expect(controller.handleTwilio(requestOf(inboundBody), inboundBody as never)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+      expect(mockWebhookService.handleTwilioWebhook).not.toHaveBeenCalled();
+    });
+
+    it('켜도 틀린 서명은 401', async () => {
+      process.env['NODE_ENV'] = 'development';
+      const req = requestOf(inboundBody, sign('attacker-token', '/webhooks/twilio', inboundBody));
+
+      await expect(
+        controllerOf({ allowUnsignedTwilioWebhooks: true }).handleTwilio(req, inboundBody as never),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(mockWebhookService.handleTwilioWebhook).not.toHaveBeenCalled();
+    });
+
+    it("true 가 아닌 값('true' 문자열 등)은 켠 것으로 보지 않는다", async () => {
+      process.env['NODE_ENV'] = 'development';
+      const controller = controllerOf({ allowUnsignedTwilioWebhooks: 'true' as unknown as boolean });
+
+      await expect(controller.handleTwilio(requestOf(inboundBody), inboundBody as never)).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
     });
   });
 });

@@ -245,6 +245,13 @@ export interface OmnichannelModuleOptions {
      */
     appUrl?: string;
     /**
+     * 서명(`X-Twilio-Signature`) 또는 토큰이 없는 Twilio 웹훅을 받는다 — 로컬 개발 전용.
+     * 기본은 환경과 무관하게 401 이다(MW-387). `NODE_ENV=production` 에서는 켜도 무시한다.
+     * 서명이 있는데 틀린 요청은 이 값과 무관하게 항상 401 이다.
+     * @default false
+     */
+    allowUnsignedTwilioWebhooks?: boolean;
+    /**
      * WebSocket 게이트웨이 활성화 여부
      * @default true
      */
