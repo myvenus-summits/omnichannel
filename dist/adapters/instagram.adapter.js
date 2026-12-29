@@ -321,7 +321,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
                 return null;
             }
             const data = (await response.json());
-            this.logger.log(`Fetched Instagram profile for ${data.id}: @${data.username ?? data.name ?? userId}`);
+            this.logger.log(`Fetched Instagram profile for ${(0, redact_1.maskIdentifier)(data.id)}`);
             return {
                 id: data.id,
                 username: data.username,
@@ -356,7 +356,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
             for (const conversation of result.data) {
                 const participant = conversation.participants?.data?.find((p) => p.id === userId);
                 if (participant) {
-                    this.logger.log(`Fetched Instagram profile via conversations API for ${userId}: @${participant.username ?? participant.name ?? userId}`);
+                    this.logger.log(`Fetched Instagram profile via conversations API for ${(0, redact_1.maskIdentifier)(userId)}`);
                     return {
                         id: participant.id,
                         username: participant.username,
@@ -365,11 +365,11 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
                     };
                 }
             }
-            this.logger.warn(`Conversation participant lookup: no matching participant found for ${userId}`);
+            this.logger.warn(`Conversation participant lookup: no matching participant found for ${(0, redact_1.maskIdentifier)(userId)}`);
             return null;
         }
         catch (error) {
-            this.logger.error(`Conversation participant lookup error for ${userId}`, error);
+            this.logger.error(`Conversation participant lookup error for ${(0, redact_1.maskIdentifier)(userId)}`, error);
             return null;
         }
     }
@@ -480,7 +480,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
         // normalized message event; the referral is captured on the user's first DM
         // (event.message.referral) instead. Log for observability and skip.
         if (event.referral && !event.message) {
-            this.logger.debug(`Instagram standalone ad referral: ad_id=${event.referral.ad_id ?? 'n/a'}, sender=${event.sender.id}`);
+            this.logger.debug(`Instagram standalone ad referral: ad_id=${event.referral.ad_id ?? 'n/a'}, sender=${(0, redact_1.maskIdentifier)(event.sender.id)}`);
             return null;
         }
         // Handle delivery event
@@ -512,7 +512,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
         }
         // Handle optin event — server middleware handles processing, package only logs
         if (event.optin) {
-            this.logger.log(`Instagram optin event: type=${event.optin.type}, sender=${event.sender.id}`);
+            this.logger.log(`Instagram optin event: type=${event.optin.type}, sender=${(0, redact_1.maskIdentifier)(event.sender.id)}`);
             return null;
         }
         // Handle reaction event

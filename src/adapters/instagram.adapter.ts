@@ -442,9 +442,7 @@ export class InstagramAdapter implements ChannelAdapter {
         profile_pic?: string;
       };
 
-      this.logger.log(
-        `Fetched Instagram profile for ${data.id}: @${data.username ?? data.name ?? userId}`,
-      );
+      this.logger.log(`Fetched Instagram profile for ${maskIdentifier(data.id)}`);
 
       return {
         id: data.id,
@@ -510,7 +508,7 @@ export class InstagramAdapter implements ChannelAdapter {
         );
         if (participant) {
           this.logger.log(
-            `Fetched Instagram profile via conversations API for ${userId}: @${participant.username ?? participant.name ?? userId}`,
+            `Fetched Instagram profile via conversations API for ${maskIdentifier(userId)}`,
           );
           return {
             id: participant.id,
@@ -522,12 +520,12 @@ export class InstagramAdapter implements ChannelAdapter {
       }
 
       this.logger.warn(
-        `Conversation participant lookup: no matching participant found for ${userId}`,
+        `Conversation participant lookup: no matching participant found for ${maskIdentifier(userId)}`,
       );
       return null;
     } catch (error) {
       this.logger.error(
-        `Conversation participant lookup error for ${userId}`,
+        `Conversation participant lookup error for ${maskIdentifier(userId)}`,
         error,
       );
       return null;
@@ -657,7 +655,7 @@ export class InstagramAdapter implements ChannelAdapter {
     // (event.message.referral) instead. Log for observability and skip.
     if (event.referral && !event.message) {
       this.logger.debug(
-        `Instagram standalone ad referral: ad_id=${event.referral.ad_id ?? 'n/a'}, sender=${event.sender.id}`,
+        `Instagram standalone ad referral: ad_id=${event.referral.ad_id ?? 'n/a'}, sender=${maskIdentifier(event.sender.id)}`,
       );
       return null;
     }
@@ -693,7 +691,7 @@ export class InstagramAdapter implements ChannelAdapter {
 
     // Handle optin event — server middleware handles processing, package only logs
     if (event.optin) {
-      this.logger.log(`Instagram optin event: type=${event.optin.type}, sender=${event.sender.id}`);
+      this.logger.log(`Instagram optin event: type=${event.optin.type}, sender=${maskIdentifier(event.sender.id)}`);
       return null;
     }
 

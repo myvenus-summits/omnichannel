@@ -592,6 +592,66 @@ describe('InstagramAdapter', () => {
       expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('17841400000004321');
       warnSpy.mockRestore();
     });
+
+    describe('로그에 고객 id · 사용자 이름을 남기지 않는다 (MD-772)', () => {
+      const USER = '17841400000004321';
+      const MASKED = '*************4321';
+      let spies: jest.SpyInstance[];
+      const logged = () => spies.flatMap((s) => s.mock.calls.map((c) => c.map(String).join(' '))).join('\n');
+      const expectMasked = (marker: string) => {
+        expect(logged()).toContain(marker);
+        expect(logged()).toContain(MASKED);
+        for (const secret of [USER, 'budi.santoso', 'Budi Santoso']) expect(logged()).not.toContain(secret);
+      };
+      const lookupFailed = { ok: false, status: 400, text: async () => 'nope' };
+
+      beforeEach(async () => {
+        const { Logger } = await import('@nestjs/common');
+        spies = (['log', 'warn', 'error', 'debug'] as const).map((level) =>
+          jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined),
+        );
+      });
+      afterEach(() => spies.forEach((s) => s.mockRestore()));
+
+      it('직접 조회 성공 — 돌려주는 프로필은 그대로', async () => {
+        mockFetch.mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ id: USER, username: 'budi.santoso', name: 'Budi Santoso' }),
+        });
+        await expect(adapter.fetchUserProfile(USER)).resolves.toMatchObject({ id: USER, username: 'budi.santoso', name: 'Budi Santoso' });
+        expectMasked('Fetched Instagram profile for');
+      });
+
+      it('대화 참가자 조회 성공', async () => {
+        mockFetch.mockResolvedValueOnce(lookupFailed).mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ data: [{ participants: { data: [{ id: USER, username: 'budi.santoso' }] } }] }),
+        });
+        await expect(adapter.fetchUserProfile(USER)).resolves.toMatchObject({ id: USER, username: 'budi.santoso' });
+        expectMasked('via conversations API');
+      });
+
+      it('참가자 없음 · 조회 예외', async () => {
+        mockFetch.mockResolvedValueOnce(lookupFailed).mockResolvedValueOnce({ ok: true, json: async () => ({ data: [] }) });
+        await expect(adapter.fetchUserProfile(USER)).resolves.toBeNull();
+        expectMasked(`no matching participant found for ${MASKED}`);
+
+        mockFetch.mockResolvedValueOnce(lookupFailed).mockRejectedValueOnce(new Error('timeout'));
+        await expect(adapter.fetchUserProfile(USER)).resolves.toBeNull();
+        expectMasked(`Conversation participant lookup error for ${MASKED}`);
+      });
+
+      it('광고 유입 · 수신 동의 이벤트의 sender', () => {
+        const eventOf = (extra: Record<string, unknown>) => ({
+          object: 'instagram',
+          entry: [{ id: 'IG_BIZ_123', time: 1, messaging: [{ sender: { id: USER }, recipient: { id: 'IG_BIZ_123' }, timestamp: 1, ...extra }] }],
+        });
+        expect(adapter.parseWebhookPayload(eventOf({ referral: { ad_id: '120', source: 'ADS', type: 'OPEN_THREAD' } }))).toBeNull();
+        expectMasked(`standalone ad referral: ad_id=120, sender=${MASKED}`);
+        expect(adapter.parseWebhookPayload(eventOf({ optin: { type: 'notification_messages' } }))).toBeNull();
+        expectMasked(`optin event: type=notification_messages, sender=${MASKED}`);
+      });
+    });
   });
 
   describe('verifyWebhook', () => {
