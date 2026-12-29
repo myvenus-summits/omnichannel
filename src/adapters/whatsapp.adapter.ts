@@ -17,7 +17,7 @@ import {
   OMNICHANNEL_MODULE_OPTIONS,
   type OmnichannelModuleOptions,
 } from '../interfaces';
-import { maskIdentifier } from '../utils/redact';
+import { maskIdentifier, redactError } from '../utils/redact';
 
 const { AccessToken } = jwt;
 const { ChatGrant } = AccessToken;
@@ -208,7 +208,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
       if (errorCode) {
         this.logger.error(`Twilio error code: ${errorCode}`);
       }
-      this.logger.error('Failed to send WhatsApp message via Messaging API', error);
+      this.logger.error('Failed to send WhatsApp message via Messaging API', redactError(error));
       return {
         success: false,
         error: errorMessage,
@@ -253,7 +253,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
         channelMessageId: message.sid,
       };
     } catch (error) {
-      this.logger.error('Failed to send WhatsApp message via Conversations API', error);
+      this.logger.error('Failed to send WhatsApp message via Conversations API', redactError(error));
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Unknown error',
@@ -298,7 +298,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
       // 변수 값(고객 이름 · 예약 시각 등)은 로그에 남기지 않는다 — 키만 남긴다.
       this.logger.error(
         `Failed to send WhatsApp template message [contentSid=${templateId}, variableKeys=${Object.keys(variables).join(',')}, twilioCode=${twilioCode}]`,
-        error,
+        redactError(error),
       );
       return {
         success: false,
@@ -327,7 +327,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
       );
       return null;
     } catch (error) {
-      this.logger.error('Failed to parse Twilio webhook payload', error);
+      this.logger.error('Failed to parse Twilio webhook payload', redactError(error));
       return null;
     }
   }
@@ -651,7 +651,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
         },
       }));
     } catch (error) {
-      this.logger.error('Failed to fetch messages from Twilio', error);
+      this.logger.error('Failed to fetch messages from Twilio', redactError(error));
       return [];
     }
   }
@@ -703,7 +703,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
               contentType = this.mapMediaType(media.contentType);
             }
           } catch (mediaError) {
-            this.logger.warn(`Failed to fetch media for message ${msg.sid}`, mediaError);
+            this.logger.warn(`Failed to fetch media for message ${msg.sid}`, redactError(mediaError));
           }
         }
 
@@ -729,7 +729,7 @@ export class WhatsAppAdapter implements ChannelAdapter {
 
       return normalized;
     } catch (error) {
-      this.logger.error('Failed to fetch messages via Messaging API', error);
+      this.logger.error('Failed to fetch messages via Messaging API', redactError(error));
       return [];
     }
   }

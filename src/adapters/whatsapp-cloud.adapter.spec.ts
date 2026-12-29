@@ -320,6 +320,28 @@ describe('WhatsAppCloudAdapter', () => {
     });
   });
 
+  it('발송 실패 로그 — 오류 문구의 번호는 가리고 오류 코드는 그대로 남긴다 (MD-772)', async () => {
+    fetchSpy.mockResolvedValueOnce(graphError(131026, 'Message undeliverable', 'to +12025550142'));
+
+    const result = await new WhatsAppCloudAdapter(moduleOptions).sendMessage('12025550142', { type: 'text', text: 'Halo' }, channel);
+
+    expect(result.error).toContain('+12025550142');
+    expect(JSON.stringify(errorSpy.mock.calls)).toContain('[131026] Message undeliverable — to +*******0142');
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('12025550142');
+  });
+
+  it('발송 로그에는 메시지 id 의 끝자리만 — wamid 는 고객 번호를 담고 있다. 돌려주는 값은 전체 (MD-772)', async () => {
+    const WAMID = 'wamid.HQsxMjAyNTU1MDE0MhUCABEYEjNFQjBBMUIyQzNENEU1RjZBNwA=';
+    fetchSpy.mockResolvedValueOnce(okSend(WAMID));
+    const logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+
+    const result = await new WhatsAppCloudAdapter(moduleOptions).sendMessage('12025550142', { type: 'text', text: 'Halo' }, channel);
+
+    expect(result).toEqual({ success: true, channelMessageId: WAMID });
+    expect(JSON.stringify(logSpy.mock.calls)).toContain('wamid.…NEU1RjZBNwA=');
+    expect(JSON.stringify(logSpy.mock.calls)).not.toContain(WAMID);
+  });
+
   describe('마케팅 템플릿 경로 (marketingMessages)', () => {
     const mmOptions = {
       whatsappCloud: { ...moduleOptions.whatsappCloud, marketingMessages: true },

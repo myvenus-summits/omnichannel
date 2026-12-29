@@ -91,7 +91,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
             });
             const result = (await response.json());
             if (!response.ok || result.error) {
-                this.logger.error('Instagram API error', result.error);
+                this.logger.error('Instagram API error', (0, redact_1.redactError)(result.error));
                 return {
                     success: false,
                     error: result.error?.message ?? 'Unknown Instagram API error',
@@ -104,7 +104,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
             };
         }
         catch (error) {
-            this.logger.error('Failed to send Instagram message', error);
+            this.logger.error('Failed to send Instagram message', (0, redact_1.redactError)(error));
             return {
                 success: false,
                 error: error instanceof Error ? error.message : 'Unknown error',
@@ -157,7 +157,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
             });
             const result = (await response.json());
             if (!response.ok || result.error) {
-                this.logger.error('Instagram template API error', result.error);
+                this.logger.error('Instagram template API error', (0, redact_1.redactError)(result.error));
                 return {
                     success: false,
                     error: result.error?.message ?? 'Unknown Instagram API error',
@@ -170,7 +170,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
             };
         }
         catch (error) {
-            this.logger.error('Failed to send Instagram template message', error);
+            this.logger.error('Failed to send Instagram template message', (0, redact_1.redactError)(error));
             return {
                 success: false,
                 error: error instanceof Error ? error.message : 'Unknown error',
@@ -216,7 +216,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
                     });
                 }
                 catch (error) {
-                    this.logger.error(`Failed to parse Instagram webhook event — 건너뛴다: ${error instanceof Error ? error.message : String(error)}`);
+                    this.logger.error(`Failed to parse Instagram webhook event — 건너뛴다: ${(0, redact_1.redactDigits)(error instanceof Error ? error.message : String(error))}`);
                 }
             }
         }
@@ -243,7 +243,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
             });
             if (!response.ok) {
                 const errorText = await response.text();
-                this.logger.error(`Instagram API error: ${response.status} - ${errorText}`);
+                this.logger.error(`Instagram API error: ${response.status} - ${(0, redact_1.redactDigits)(errorText, 1000)}`);
                 throw new Error(`Instagram API error: ${response.status}`);
             }
             const data = (await response.json());
@@ -269,7 +269,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
             return messages;
         }
         catch (error) {
-            this.logger.error('Failed to fetch Instagram messages', error);
+            this.logger.error('Failed to fetch Instagram messages', (0, redact_1.redactError)(error));
             return [];
         }
     }
@@ -317,11 +317,11 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
             });
             if (!response.ok) {
                 const errorBody = await response.text();
-                this.logger.warn(`Direct profile lookup failed for ${(0, redact_1.maskIdentifier)(userId)} (HTTP ${response.status}), trying conversations API. Body: ${errorBody}`);
+                this.logger.warn(`Direct profile lookup failed for ${(0, redact_1.maskIdentifier)(userId)} (HTTP ${response.status}), trying conversations API. Body: ${(0, redact_1.redactDigits)(errorBody, 1000)}`);
                 return null;
             }
             const data = (await response.json());
-            this.logger.log(`Fetched Instagram profile for ${data.id}: @${data.username ?? data.name ?? userId}`);
+            this.logger.log(`Fetched Instagram profile for ${(0, redact_1.maskIdentifier)(data.id)}`);
             return {
                 id: data.id,
                 username: data.username,
@@ -330,7 +330,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
             };
         }
         catch (error) {
-            this.logger.error(`Direct profile lookup error for ${(0, redact_1.maskIdentifier)(userId)}`, error);
+            this.logger.error(`Direct profile lookup error for ${(0, redact_1.maskIdentifier)(userId)}`, (0, redact_1.redactError)(error));
             return null;
         }
     }
@@ -348,7 +348,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
             });
             if (!response.ok) {
                 const errorBody = await response.text();
-                this.logger.warn(`Conversation participant lookup failed for ${(0, redact_1.maskIdentifier)(userId)} (HTTP ${response.status}): ${errorBody}`);
+                this.logger.warn(`Conversation participant lookup failed for ${(0, redact_1.maskIdentifier)(userId)} (HTTP ${response.status}): ${(0, redact_1.redactDigits)(errorBody, 1000)}`);
                 return null;
             }
             const result = (await response.json());
@@ -356,7 +356,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
             for (const conversation of result.data) {
                 const participant = conversation.participants?.data?.find((p) => p.id === userId);
                 if (participant) {
-                    this.logger.log(`Fetched Instagram profile via conversations API for ${userId}: @${participant.username ?? participant.name ?? userId}`);
+                    this.logger.log(`Fetched Instagram profile via conversations API for ${(0, redact_1.maskIdentifier)(userId)}`);
                     return {
                         id: participant.id,
                         username: participant.username,
@@ -365,11 +365,11 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
                     };
                 }
             }
-            this.logger.warn(`Conversation participant lookup: no matching participant found for ${userId}`);
+            this.logger.warn(`Conversation participant lookup: no matching participant found for ${(0, redact_1.maskIdentifier)(userId)}`);
             return null;
         }
         catch (error) {
-            this.logger.error(`Conversation participant lookup error for ${userId}`, error);
+            this.logger.error(`Conversation participant lookup error for ${(0, redact_1.maskIdentifier)(userId)}`, (0, redact_1.redactError)(error));
             return null;
         }
     }
@@ -480,7 +480,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
         // normalized message event; the referral is captured on the user's first DM
         // (event.message.referral) instead. Log for observability and skip.
         if (event.referral && !event.message) {
-            this.logger.debug(`Instagram standalone ad referral: ad_id=${event.referral.ad_id ?? 'n/a'}, sender=${event.sender.id}`);
+            this.logger.debug(`Instagram standalone ad referral: ad_id=${event.referral.ad_id ?? 'n/a'}, sender=${(0, redact_1.maskIdentifier)(event.sender.id)}`);
             return null;
         }
         // Handle delivery event
@@ -512,7 +512,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
         }
         // Handle optin event — server middleware handles processing, package only logs
         if (event.optin) {
-            this.logger.log(`Instagram optin event: type=${event.optin.type}, sender=${event.sender.id}`);
+            this.logger.log(`Instagram optin event: type=${event.optin.type}, sender=${(0, redact_1.maskIdentifier)(event.sender.id)}`);
             return null;
         }
         // Handle reaction event
@@ -629,7 +629,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
             });
             if (!convResponse.ok) {
                 const errorText = await convResponse.text();
-                this.logger.error(`Instagram Conversations API error: ${convResponse.status} - ${errorText}`);
+                this.logger.error(`Instagram Conversations API error: ${convResponse.status} - ${(0, redact_1.redactDigits)(errorText, 1000)}`);
                 throw new Error(`Instagram Conversations API error: ${convResponse.status}`);
             }
             const convData = (await convResponse.json());
@@ -687,7 +687,7 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
             return messages;
         }
         catch (error) {
-            this.logger.error('Failed to fetch Instagram conversation messages', error);
+            this.logger.error('Failed to fetch Instagram conversation messages', (0, redact_1.redactError)(error));
             return [];
         }
     }

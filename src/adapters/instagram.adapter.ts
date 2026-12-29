@@ -20,7 +20,7 @@ import {
   OMNICHANNEL_MODULE_OPTIONS,
   type OmnichannelModuleOptions,
 } from '../interfaces';
-import { maskIdentifier } from '../utils/redact';
+import { maskIdentifier, redactDigits, redactError } from '../utils/redact';
 
 /** 프로필 조회 한 번의 상한. 두 번(직접 · 대화 참여자) 까지 부르므로 웹훅 응답은 최대 약 10초 늦어진다. */
 const PROFILE_LOOKUP_TIMEOUT_MS = 5_000;
@@ -149,7 +149,7 @@ export class InstagramAdapter implements ChannelAdapter {
       const result = (await response.json()) as InstagramApiResponse;
 
       if (!response.ok || result.error) {
-        this.logger.error('Instagram API error', result.error);
+        this.logger.error('Instagram API error', redactError(result.error));
         return {
           success: false,
           error: result.error?.message ?? 'Unknown Instagram API error',
@@ -163,7 +163,7 @@ export class InstagramAdapter implements ChannelAdapter {
         channelMessageId: result.message_id,
       };
     } catch (error) {
-      this.logger.error('Failed to send Instagram message', error);
+      this.logger.error('Failed to send Instagram message', redactError(error));
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Unknown error',
@@ -226,7 +226,7 @@ export class InstagramAdapter implements ChannelAdapter {
       const result = (await response.json()) as InstagramApiResponse;
 
       if (!response.ok || result.error) {
-        this.logger.error('Instagram template API error', result.error);
+        this.logger.error('Instagram template API error', redactError(result.error));
         return {
           success: false,
           error: result.error?.message ?? 'Unknown Instagram API error',
@@ -240,7 +240,7 @@ export class InstagramAdapter implements ChannelAdapter {
         channelMessageId: result.message_id,
       };
     } catch (error) {
-      this.logger.error('Failed to send Instagram template message', error);
+      this.logger.error('Failed to send Instagram template message', redactError(error));
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Unknown error',
@@ -289,7 +289,7 @@ export class InstagramAdapter implements ChannelAdapter {
           });
         } catch (error) {
           this.logger.error(
-            `Failed to parse Instagram webhook event — 건너뛴다: ${error instanceof Error ? error.message : String(error)}`,
+            `Failed to parse Instagram webhook event — 건너뛴다: ${redactDigits(error instanceof Error ? error.message : String(error))}`,
           );
         }
       }
@@ -325,7 +325,7 @@ export class InstagramAdapter implements ChannelAdapter {
 
       if (!response.ok) {
         const errorText = await response.text();
-        this.logger.error(`Instagram API error: ${response.status} - ${errorText}`);
+        this.logger.error(`Instagram API error: ${response.status} - ${redactDigits(errorText, 1000)}`);
         throw new Error(`Instagram API error: ${response.status}`);
       }
 
@@ -353,7 +353,7 @@ export class InstagramAdapter implements ChannelAdapter {
 
       return messages;
     } catch (error) {
-      this.logger.error('Failed to fetch Instagram messages', error);
+      this.logger.error('Failed to fetch Instagram messages', redactError(error));
       return [];
     }
   }
@@ -430,7 +430,7 @@ export class InstagramAdapter implements ChannelAdapter {
       if (!response.ok) {
         const errorBody = await response.text();
         this.logger.warn(
-          `Direct profile lookup failed for ${maskIdentifier(userId)} (HTTP ${response.status}), trying conversations API. Body: ${errorBody}`,
+          `Direct profile lookup failed for ${maskIdentifier(userId)} (HTTP ${response.status}), trying conversations API. Body: ${redactDigits(errorBody, 1000)}`,
         );
         return null;
       }
@@ -442,9 +442,7 @@ export class InstagramAdapter implements ChannelAdapter {
         profile_pic?: string;
       };
 
-      this.logger.log(
-        `Fetched Instagram profile for ${data.id}: @${data.username ?? data.name ?? userId}`,
-      );
+      this.logger.log(`Fetched Instagram profile for ${maskIdentifier(data.id)}`);
 
       return {
         id: data.id,
@@ -453,7 +451,7 @@ export class InstagramAdapter implements ChannelAdapter {
         profile_picture_url: data.profile_pic,
       };
     } catch (error) {
-      this.logger.error(`Direct profile lookup error for ${maskIdentifier(userId)}`, error);
+      this.logger.error(`Direct profile lookup error for ${maskIdentifier(userId)}`, redactError(error));
       return null;
     }
   }
@@ -485,7 +483,7 @@ export class InstagramAdapter implements ChannelAdapter {
       if (!response.ok) {
         const errorBody = await response.text();
         this.logger.warn(
-          `Conversation participant lookup failed for ${maskIdentifier(userId)} (HTTP ${response.status}): ${errorBody}`,
+          `Conversation participant lookup failed for ${maskIdentifier(userId)} (HTTP ${response.status}): ${redactDigits(errorBody, 1000)}`,
         );
         return null;
       }
@@ -510,7 +508,7 @@ export class InstagramAdapter implements ChannelAdapter {
         );
         if (participant) {
           this.logger.log(
-            `Fetched Instagram profile via conversations API for ${userId}: @${participant.username ?? participant.name ?? userId}`,
+            `Fetched Instagram profile via conversations API for ${maskIdentifier(userId)}`,
           );
           return {
             id: participant.id,
@@ -522,13 +520,13 @@ export class InstagramAdapter implements ChannelAdapter {
       }
 
       this.logger.warn(
-        `Conversation participant lookup: no matching participant found for ${userId}`,
+        `Conversation participant lookup: no matching participant found for ${maskIdentifier(userId)}`,
       );
       return null;
     } catch (error) {
       this.logger.error(
-        `Conversation participant lookup error for ${userId}`,
-        error,
+        `Conversation participant lookup error for ${maskIdentifier(userId)}`,
+        redactError(error),
       );
       return null;
     }
@@ -657,7 +655,7 @@ export class InstagramAdapter implements ChannelAdapter {
     // (event.message.referral) instead. Log for observability and skip.
     if (event.referral && !event.message) {
       this.logger.debug(
-        `Instagram standalone ad referral: ad_id=${event.referral.ad_id ?? 'n/a'}, sender=${event.sender.id}`,
+        `Instagram standalone ad referral: ad_id=${event.referral.ad_id ?? 'n/a'}, sender=${maskIdentifier(event.sender.id)}`,
       );
       return null;
     }
@@ -693,7 +691,7 @@ export class InstagramAdapter implements ChannelAdapter {
 
     // Handle optin event — server middleware handles processing, package only logs
     if (event.optin) {
-      this.logger.log(`Instagram optin event: type=${event.optin.type}, sender=${event.sender.id}`);
+      this.logger.log(`Instagram optin event: type=${event.optin.type}, sender=${maskIdentifier(event.sender.id)}`);
       return null;
     }
 
@@ -835,7 +833,7 @@ export class InstagramAdapter implements ChannelAdapter {
 
       if (!convResponse.ok) {
         const errorText = await convResponse.text();
-        this.logger.error(`Instagram Conversations API error: ${convResponse.status} - ${errorText}`);
+        this.logger.error(`Instagram Conversations API error: ${convResponse.status} - ${redactDigits(errorText, 1000)}`);
         throw new Error(`Instagram Conversations API error: ${convResponse.status}`);
       }
 
@@ -918,7 +916,7 @@ export class InstagramAdapter implements ChannelAdapter {
       this.logger.log(`Fetched ${messages.length} messages from Instagram for user ${maskIdentifier(userId)} ${status}`);
       return messages;
     } catch (error) {
-      this.logger.error('Failed to fetch Instagram conversation messages', error);
+      this.logger.error('Failed to fetch Instagram conversation messages', redactError(error));
       return [];
     }
   }

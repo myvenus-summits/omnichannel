@@ -1,3 +1,5 @@
+import { inspect } from 'node:util';
+
 /**
  * 로그용 식별자 가리기 — 고객 전화번호 · Instagram 사용자 id 를 로그에 그대로 남기지 않는다.
  *
@@ -17,14 +19,45 @@ export function maskIdentifier(value: string | null | undefined): string {
 }
 
 /**
- * 로그에 실을 남의 문자열(호스트 훅이 던진 오류 메시지 등)에서 번호처럼 보이는 숫자열(6자리 이상)을 끝 4자리만
+ * 로그에 실을 공급사 메시지 id — Cloud API 의 `wamid.` 는 base64 안에 고객 번호를 담고 있어 끝 12자리만 남긴다.
+ *
+ * 12자리면 메시지끼리 구분되고 번호는 나오지 않는다(8자리는 가끔 겹친다). 전체 id 는 끝자리로 DB 에서 찾는다.
+ * 번호가 들어 있지 않은 id(Twilio SID · Instagram mid · `local-…`)는 그대로 둔다 — 공급사 콘솔에서 찾을 때 쓴다.
+ *
+ * - `wamid.HQsxMjAyNTU1MDE0MhUCABEYEjNFQjBBMUIyQzNENEU1RjZBNwA=` → `wamid.…NEU1RjZBNwA=`
+ */
+export function maskMessageId(id: string | number | null | undefined): string {
+  if (id === null || id === undefined || id === '') return '-';
+  const text = String(id);
+  // SID 가 빠진 Twilio 요청에 어댑터가 만드는 id(`wa-fallback-<From>-<To>`)는 번호를 그대로 담는다.
+  if (text.startsWith('wa-fallback-')) return redactDigits(text);
+  const match = /^(wamid\.)(.*)$/is.exec(text);
+  if (!match || match[2].length <= 12) return text;
+  return `${match[1]}…${match[2].slice(-12)}`;
+}
+
+/**
+ * 로그에 실을 남의 문자열(호스트 훅이 던진 오류 메시지 등)에서 번호처럼 보이는 숫자열(8자리 이상)을 끝 4자리만
  * 남기고 가린다 — 호스트 오류 메시지에 고객 번호가 실려 와도 패키지 로그에는 남기지 않는다. 기본 300자에서 자른다.
+ * 국가번호가 붙은 번호는 8자리 이상이고, 공급사 오류 코드는 7자리까지라(Meta `131047` · `error_subcode` `2534022`) 남는다.
  *
  * - `write failed for whatsapp:+12025550142` → `write failed for whatsapp:+*******0142`
  */
 export function redactDigits(text: string, maxLength = 300): string {
-  const masked = text.replace(/\d{6,}/g, (digits) => `${'*'.repeat(digits.length - 4)}${digits.slice(-4)}`);
+  const masked = text.replace(/\d{8,}/g, (digits) => `${'*'.repeat(digits.length - 4)}${digits.slice(-4)}`);
   return masked.length > maxLength ? `${masked.slice(0, maxLength)}…` : masked;
+}
+
+/**
+ * 로그에 실을 실패 원인 — Error 는 stack, 공급사가 준 오류 객체는 펼쳐서 남기되 번호는 가린다. 공급사 오류
+ * 문구에는 수신 번호가 실려 온다(Twilio `The 'To' number whatsapp:+… is not a valid phone number`).
+ *
+ * `logger.error(문구, error)` 처럼 오류를 그대로 넘기면 Nest 가 메시지를 전부 찍는다 — 이 함수를 거친다.
+ */
+export function redactError(error: unknown): string {
+  if (error instanceof Error) return redactDigits(error.stack ?? error.message, 4000);
+  // inspect 는 순환 참조에도 던지지 않는다 — 이 함수는 던지면 안 되는 catch 안에서 불린다.
+  return redactDigits(typeof error === 'string' ? error : inspect(error, { depth: 4, breakLength: Infinity }), 4000);
 }
 
 /**

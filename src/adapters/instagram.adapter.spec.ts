@@ -1,3 +1,4 @@
+import { inspect } from 'node:util';
 import { InstagramAdapter } from './instagram.adapter';
 import type { OmnichannelModuleOptions } from '../interfaces';
 
@@ -591,6 +592,87 @@ describe('InstagramAdapter', () => {
       }
       expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('17841400000004321');
       warnSpy.mockRestore();
+    });
+
+    describe('로그에 고객 id · 사용자 이름을 남기지 않는다 (MD-772)', () => {
+      const USER = '17841400000004321';
+      const MASKED = '*************4321';
+      let spies: jest.SpyInstance[];
+      // Nest 는 객체 인자를 펼쳐 찍는다 — String() 으로 모으면 '[object Object]' 라 안을 못 본다.
+      const logged = () => spies.flatMap((s) => s.mock.calls.map((c) => c.map((a: unknown) => (typeof a === 'string' ? a : inspect(a))).join(' '))).join('\n');
+      const expectMasked = (marker: string) => {
+        expect(logged()).toContain(marker);
+        expect(logged()).toContain(MASKED);
+        for (const secret of [USER, 'budi.santoso', 'Budi Santoso']) expect(logged()).not.toContain(secret);
+      };
+      // Graph 오류 본문은 요청한 id 를 되돌려 적는다.
+      const graphError = { error: { message: `Object with ID '${USER}' does not exist`, code: 100, error_subcode: 2534022 } };
+      const lookupFailed = { ok: false, status: 400, text: async () => JSON.stringify(graphError), json: async () => graphError };
+
+      beforeEach(async () => {
+        const { Logger } = await import('@nestjs/common');
+        spies = (['log', 'warn', 'error', 'debug'] as const).map((level) =>
+          jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined),
+        );
+      });
+      afterEach(() => spies.forEach((s) => s.mockRestore()));
+
+      it('직접 조회 성공 — 돌려주는 프로필은 그대로', async () => {
+        mockFetch.mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ id: USER, username: 'budi.santoso', name: 'Budi Santoso' }),
+        });
+        await expect(adapter.fetchUserProfile(USER)).resolves.toMatchObject({ id: USER, username: 'budi.santoso', name: 'Budi Santoso' });
+        expectMasked('Fetched Instagram profile for');
+      });
+
+      it('대화 참가자 조회 성공', async () => {
+        mockFetch.mockResolvedValueOnce(lookupFailed).mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ data: [{ participants: { data: [{ id: USER, username: 'budi.santoso' }] } }] }),
+        });
+        await expect(adapter.fetchUserProfile(USER)).resolves.toMatchObject({ id: USER, username: 'budi.santoso' });
+        expectMasked('via conversations API');
+      });
+
+      it('참가자 없음 · 조회 예외', async () => {
+        mockFetch.mockResolvedValueOnce(lookupFailed).mockResolvedValueOnce({ ok: true, json: async () => ({ data: [] }) });
+        await expect(adapter.fetchUserProfile(USER)).resolves.toBeNull();
+        expectMasked(`no matching participant found for ${MASKED}`);
+
+        mockFetch.mockResolvedValueOnce(lookupFailed).mockRejectedValueOnce(new Error('timeout'));
+        await expect(adapter.fetchUserProfile(USER)).resolves.toBeNull();
+        expectMasked(`Conversation participant lookup error for ${MASKED}`);
+      });
+
+      it('조회 실패 — 오류 본문의 id 도 가리고 오류 코드는 남긴다', async () => {
+        mockFetch.mockResolvedValueOnce(lookupFailed).mockResolvedValueOnce(lookupFailed);
+        await expect(adapter.fetchUserProfile(USER)).resolves.toBeNull();
+        expectMasked('Direct profile lookup failed');
+        expectMasked('Conversation participant lookup failed');
+        expect(logged()).toContain('"error_subcode":2534022');
+      });
+
+      it('발송 · 템플릿 실패 — 돌려주는 오류는 그대로', async () => {
+        mockFetch.mockResolvedValueOnce(lookupFailed).mockResolvedValueOnce(lookupFailed);
+        const sent = await adapter.sendMessage(USER, { type: 'text', text: 'hai' });
+        expect(sent.error).toContain(USER);
+        expectMasked('Instagram API error');
+        await adapter.sendTemplateMessage(USER, 'tpl', {});
+        expectMasked('Instagram template API error');
+        expect(logged()).toContain('2534022');
+      });
+
+      it('광고 유입 · 수신 동의 이벤트의 sender', () => {
+        const eventOf = (extra: Record<string, unknown>) => ({
+          object: 'instagram',
+          entry: [{ id: 'IG_BIZ_123', time: 1, messaging: [{ sender: { id: USER }, recipient: { id: 'IG_BIZ_123' }, timestamp: 1, ...extra }] }],
+        });
+        expect(adapter.parseWebhookPayload(eventOf({ referral: { ad_id: '120', source: 'ADS', type: 'OPEN_THREAD' } }))).toBeNull();
+        expectMasked(`standalone ad referral: ad_id=120, sender=${MASKED}`);
+        expect(adapter.parseWebhookPayload(eventOf({ optin: { type: 'notification_messages' } }))).toBeNull();
+        expectMasked(`optin event: type=notification_messages, sender=${MASKED}`);
+      });
     });
   });
 

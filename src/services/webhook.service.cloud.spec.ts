@@ -759,6 +759,112 @@ describe('WebhookService — WhatsApp Cloud API (AXRND-188)', () => {
       });
     });
   });
+
+  describe('로그의 메시지 id (MD-772)', () => {
+    /** 실물과 같은 모양 — base64 안에 CUSTOMER 번호가 들어 있다. */
+    const WAMID = 'wamid.HQsxMjAyNTU1MDE0MhUCABEYEjNFQjBBMUIyQzNENEU1RjZBNwA=';
+    const TAIL = 'NEU1RjZBNwA=';
+    const lines = () => [logSpy, warnSpy, errorSpy].flatMap((spy) => spy.mock.calls.map((c) => c.map(String).join(' ')));
+    let errorSpy: jest.SpyInstance;
+
+    /** `marker` 로그가 실제로 찍혔고, 끝자리만 남았고, 어느 로그에도 전체 id 가 없다. */
+    const expectTailOnly = (...markers: string[]) => {
+      for (const marker of markers) {
+        const line = lines().find((l) => l.includes(marker));
+        expect(line).toBeDefined();
+        expect(line).toContain(TAIL);
+      }
+      expect(lines().join('\n')).not.toContain(WAMID);
+    };
+    const inbound = () => cloudPayload({ messages: [textMessage(WAMID)] });
+    const statusOf = (status: string) => cloudPayload({ statuses: [{ id: WAMID, status, recipient_id: CUSTOMER }] });
+
+    beforeEach(() => {
+      errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    });
+
+    it('저장', async () => {
+      await service.handleWhatsAppCloudWebhook(inbound());
+      expect(messageRepository.create).toHaveBeenCalledWith(expect.objectContaining({ channelMessageId: WAMID }));
+      expectTailOnly('Message saved');
+    });
+
+    it('이미 저장됨 · 동시 저장', async () => {
+      messageRepository.findByChannelMessageId.mockResolvedValue(messageOf({ channelMessageId: WAMID }));
+      await service.handleWhatsAppCloudWebhook(inbound());
+      expectTailOnly('already exists');
+
+      messageRepository.findByChannelMessageId.mockReset();
+      messageRepository.findByChannelMessageId.mockResolvedValueOnce(null).mockResolvedValueOnce(messageOf());
+      messageRepository.create.mockRejectedValueOnce(Object.assign(new Error('duplicate key'), { code: '23505' }));
+      await service.handleWhatsAppCloudWebhook(inbound());
+      expectTailOnly('saved concurrently');
+    });
+
+    it('다른 공급사 번호라 건너뜀', async () => {
+      resolver.mockResolvedValue(cloudChannel({ whatsappProvider: 'twilio' }));
+      await service.handleWhatsAppCloudWebhook(inbound());
+      expectTailOnly('Skip meta_cloud inbound');
+    });
+
+    it('상태 갱신 · 알림 · 역행 · 조회 실패 — 저장 · 소켓에는 전체 id', async () => {
+      messageRepository.findByChannelMessageId.mockResolvedValue(messageOf({ channelMessageId: WAMID, status: 'sent' }));
+      await service.handleWhatsAppCloudWebhook(statusOf('delivered'));
+      expect(messageService.updateStatus).toHaveBeenCalledWith(WAMID, 'delivered', undefined);
+      expect(gateway.emitMessageStatusUpdate).toHaveBeenCalledWith(501, WAMID, 'delivered', undefined);
+
+      messageRepository.findByChannelMessageId.mockResolvedValue(messageOf({ channelMessageId: WAMID, status: 'read' }));
+      await service.handleWhatsAppCloudWebhook(statusOf('delivered'));
+
+      messageRepository.findByChannelMessageId.mockRejectedValue(new Error('db timeout'));
+      await service.handleWhatsAppCloudWebhook(statusOf('delivered'));
+
+      expectTailOnly('Message status updated', 'Broadcast message status', 'Skip out-of-order', 'Status lookup failed');
+    });
+
+    it('실패 상태 — 공급사 오류 문구의 번호는 가리고 코드는 남긴다. 저장 · 소켓에는 문구 그대로', async () => {
+      messageRepository.findByChannelMessageId.mockResolvedValue(messageOf({ channelMessageId: WAMID, status: 'sent' }));
+      const errors = [{ code: 131026, title: `Undeliverable to +${CUSTOMER}` }];
+      await service.handleWhatsAppCloudWebhook(cloudPayload({ statuses: [{ id: WAMID, status: 'failed', recipient_id: CUSTOMER, errors }] }));
+
+      expect(messageService.updateStatus).toHaveBeenCalledWith(WAMID, 'failed', { errorCode: 131026, errorMessage: `Undeliverable to +${CUSTOMER}` });
+      expectTailOnly('Message status updated');
+      expect(lines().join('\n')).toContain('(error: 131026 - Undeliverable to +*******0142)');
+      expect(lines().join('\n')).not.toContain(CUSTOMER);
+    });
+
+    it('반응 대상을 못 찾음', async () => {
+      conversationRepository.findByChannelConversationId.mockResolvedValue(conversation);
+      await service.handleWhatsAppCloudWebhook(
+        cloudPayload({
+          messages: [
+            { from: CUSTOMER, id: 'wamid.R', timestamp: '1765332000', type: 'reaction', reaction: { message_id: WAMID, emoji: '👍' } },
+          ],
+        }),
+      );
+      expectTailOnly('Reaction target message not found');
+    });
+
+    it('수신 훅 실패 → 재전송 → 대화를 못 찾음', async () => {
+      const onInboundMessage = jest.fn().mockRejectedValue(new Error('hook down'));
+      build({ onInboundMessage });
+      await expect(service.handleWhatsAppCloudWebhook(inbound())).rejects.toThrow('hook down');
+
+      const pending = messageRepository.create.mock.calls[0][0] as Partial<IMessage>;
+      messageRepository.findByChannelMessageId.mockResolvedValue(messageOf({ ...pending, direction: 'inbound' }));
+      conversationRepository.findOne.mockResolvedValueOnce(conversation).mockResolvedValueOnce(null);
+      await expect(service.handleWhatsAppCloudWebhook(inbound())).rejects.toThrow('hook down');
+      await service.handleWhatsAppCloudWebhook(inbound());
+
+      expectTailOnly('Inbound hook failed', 'Retrying inbound hook', 'Inbound hook retry skipped');
+    });
+
+    it('상태 훅 실패', async () => {
+      build({ onMessageStatus: jest.fn().mockRejectedValue(new Error('hook down')) });
+      await expect(service.handleWhatsAppCloudWebhook(statusOf('failed'))).rejects.toThrow('hook down');
+      expectTailOnly('Status hook failed');
+    });
+  });
 });
 
 describe('isStatusRegression', () => {

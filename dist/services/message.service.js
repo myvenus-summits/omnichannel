@@ -21,6 +21,7 @@ const instagram_adapter_1 = require("../adapters/instagram.adapter");
 const whatsapp_cloud_adapter_1 = require("../adapters/whatsapp-cloud.adapter");
 const conversation_service_1 = require("./conversation.service");
 const unique_violation_1 = require("./unique-violation");
+const redact_1 = require("../utils/redact");
 const send_1 = require("../providers/whatsapp-cloud/send");
 const CHANNEL_MESSAGE_LIMITS = {
     whatsapp: 1024,
@@ -115,7 +116,7 @@ let MessageService = MessageService_1 = class MessageService {
             return creds;
         }
         catch (error) {
-            this.logger.warn(`Failed to resolve credentials for channelConfigId=${channelConfigId}`, error);
+            this.logger.warn(`Failed to resolve credentials for channelConfigId=${channelConfigId}`, (0, redact_1.redactError)(error));
             return undefined;
         }
     }
@@ -249,7 +250,7 @@ let MessageService = MessageService_1 = class MessageService {
                 : null;
             if (!existing)
                 throw error;
-            this.logger.warn(`Message ${channelMessageId} was saved concurrently (unique violation), using the saved row`);
+            this.logger.warn(`Message ${(0, redact_1.maskMessageId)(channelMessageId)} was saved concurrently (unique violation), using the saved row`);
             message = existing;
         }
         await this.conversationService.updateLastMessage(conversationId, dto.contentText?.substring(0, 100) ?? '[Media]', new Date());
@@ -261,7 +262,7 @@ let MessageService = MessageService_1 = class MessageService {
                 }
             }
             catch (error) {
-                this.logger.warn(`Post-send auto-assignment failed for conversationId=${conversationId}`, error);
+                this.logger.warn(`Post-send auto-assignment failed for conversationId=${conversationId}`, (0, redact_1.redactError)(error));
             }
         }
         return message;
@@ -269,7 +270,7 @@ let MessageService = MessageService_1 = class MessageService {
     async createFromWebhook(conversationId, data) {
         const existing = await this.messageRepository.findByChannelMessageId(data.channelMessageId);
         if (existing) {
-            this.logger.log(`Message ${data.channelMessageId} already exists`);
+            this.logger.log(`Message ${(0, redact_1.maskMessageId)(data.channelMessageId)} already exists`);
             return existing;
         }
         const message = await this.create({
@@ -427,12 +428,12 @@ let MessageService = MessageService_1 = class MessageService {
                     trackedId = newId;
                 }
                 catch (error) {
-                    this.logger.warn(`Message ${messageId} resent as ${newId}, but updating channelMessageId failed — ` +
-                        `status callbacks for ${newId} will not reach this message: ${error}`);
+                    this.logger.warn(`Message ${messageId} resent as ${(0, redact_1.maskMessageId)(newId)}, but updating channelMessageId failed — ` +
+                        `status callbacks for ${(0, redact_1.maskMessageId)(newId)} will not reach this message: ${(0, redact_1.redactError)(error)}`);
                 }
             }
             else {
-                this.logger.warn(`Message ${messageId} resent as ${newId}, but messageRepository.updateChannelMessageId is not implemented — ` +
+                this.logger.warn(`Message ${messageId} resent as ${(0, redact_1.maskMessageId)(newId)}, but messageRepository.updateChannelMessageId is not implemented — ` +
                     'later status callbacks for the resent message will not be recorded');
             }
         }
@@ -441,7 +442,7 @@ let MessageService = MessageService_1 = class MessageService {
             errorCode: undefined,
             errorMessage: undefined,
         });
-        this.logger.log(`Message ${messageId} resent successfully (new id: ${newId})`);
+        this.logger.log(`Message ${messageId} resent successfully (new id: ${(0, redact_1.maskMessageId)(newId)})`);
         return this.findOne(messageId);
     }
 };

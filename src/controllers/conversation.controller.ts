@@ -28,6 +28,7 @@ import {
   UpdateStatusDto,
   CreateMessageDto,
 } from '../dto';
+import { redactError } from '../utils/redact';
 
 @ApiTags('Omnichannel - Conversations')
 @ApiBearerAuth()
@@ -105,7 +106,7 @@ export class ConversationController {
       this.omnichannelGateway.emitNewMessage(id, message);
       this.omnichannelGateway.emitConversationUpdate(conversation);
     } catch (err) {
-      this.logger.warn(`Failed to broadcast message ${message.id}: ${err}`);
+      this.logger.warn(`Failed to broadcast message ${message.id}: ${redactError(err)}`);
     }
 
     return message;

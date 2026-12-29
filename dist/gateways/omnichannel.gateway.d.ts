@@ -1,6 +1,9 @@
 import { OnGatewayConnection, OnGatewayDisconnect } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import type { IMessage, IConversation } from '../interfaces';
+/**
+ * 소켓 payload 에는 고객 번호 · 이름 · 본문이 있다. 로그에는 payload 를 싣지 않고 이벤트 이름과 id 만 남긴다.
+ */
 export declare class OmnichannelGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly logger;
     server: Server;

@@ -60,7 +60,7 @@ let WebhookController = WebhookController_1 = class WebhookController {
             return { success: true };
         }
         catch (error) {
-            this.logger.error('Failed to process Twilio webhook', error);
+            this.logger.error('Failed to process Twilio webhook', (0, redact_1.redactError)(error));
             return { success: false, error: 'Processing failed' };
         }
     }
@@ -86,7 +86,7 @@ let WebhookController = WebhookController_1 = class WebhookController {
             await this.webhookService.handleMetaWebhook(payload);
         }
         catch (error) {
-            this.logger.error('Failed to process Meta webhook', errorText(error));
+            this.logger.error('Failed to process Meta webhook', (0, redact_1.redactError)(error));
             return reject(res, common_1.HttpStatus.INTERNAL_SERVER_ERROR, 'Processing failed');
         }
         return 'EVENT_RECEIVED';
@@ -125,7 +125,7 @@ let WebhookController = WebhookController_1 = class WebhookController {
             await this.webhookService.handleWhatsAppCloudWebhook(payload);
         }
         catch (error) {
-            this.logger.error('Failed to process WhatsApp Cloud webhook', errorText(error));
+            this.logger.error('Failed to process WhatsApp Cloud webhook', (0, redact_1.redactError)(error));
             return reject(res, common_1.HttpStatus.INTERNAL_SERVER_ERROR, 'Processing failed');
         }
         return 'EVENT_RECEIVED';
@@ -139,7 +139,7 @@ let WebhookController = WebhookController_1 = class WebhookController {
             return { success: true };
         }
         catch (error) {
-            this.logger.error('Failed to process Twilio status callback', error);
+            this.logger.error('Failed to process Twilio status callback', (0, redact_1.redactError)(error));
             return { success: false };
         }
     }
@@ -165,7 +165,7 @@ let WebhookController = WebhookController_1 = class WebhookController {
                     }
                 }
                 catch (e) {
-                    this.logger.warn(`Failed to resolve channel for ${(0, redact_1.maskIdentifier)(id)}: ${e}`);
+                    this.logger.warn(`Failed to resolve channel for ${(0, redact_1.maskIdentifier)(id)}: ${(0, redact_1.redactError)(e)}`);
                 }
             }
         }
@@ -268,11 +268,4 @@ exports.WebhookController = WebhookController = WebhookController_1 = __decorate
     __param(0, (0, common_1.Inject)(interfaces_1.OMNICHANNEL_MODULE_OPTIONS)),
     __metadata("design:paramtypes", [Object, webhook_service_1.WebhookService])
 ], WebhookController);
-/**
- * 실패 로그 — stack 째 남기되 번호처럼 보이는 숫자열은 가린다. 호스트 훅(AXRND-501)이 던진 오류가 여기까지
- * 올라오므로, 그 메시지에 고객 번호가 실려 와도 로그에 남기지 않는다.
- */
-function errorText(error) {
-    return (0, redact_1.redactDigits)(error instanceof Error ? error.stack ?? error.message : String(error), 4000);
-}
 //# sourceMappingURL=webhook.controller.js.map

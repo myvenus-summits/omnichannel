@@ -23,7 +23,7 @@ import {
 } from '../interfaces';
 import type { InstagramWebhookDto } from '../dto/instagram-webhook.dto';
 import { isUniqueViolation } from './unique-violation';
-import { maskIdentifier, redactDigits, safeFileName } from '../utils/redact';
+import { maskIdentifier, maskMessageId, redactDigits, safeFileName } from '../utils/redact';
 import { classifyWhatsAppError } from '../providers/whatsapp-error-codes';
 import type {
   CloudTemplateWebhookEvent,
@@ -68,10 +68,9 @@ function externalIdOf(event: NormalizedWebhookEvent): string | null {
   );
 }
 
-/** 로그에 싣는 id 끝자리 — wamid 는 base64 로 고객 번호를 담고 있어 전체를 남기지 않는다. */
+/** 로그에 싣는 메시지 id — 다른 로그와 같은 모양이라 끝자리로 함께 찾는다. */
 function tailOf(id: string | null): string {
-  if (!id) return '(id 없음)';
-  return id.length > 8 ? `…${id.slice(-8)}` : id;
+  return id ? maskMessageId(id) : '(id 없음)';
 }
 
 /** 훅이 실패했을 때 웹훅을 실패로 끝내면 공급사가 다시 보내 주는 경로인가(Cloud API · Instagram). */
@@ -571,7 +570,7 @@ export class WebhookService {
         await this.retryInboundHook(existingMessage, event, channel, preResolvedConfig, inboundProvider);
         return;
       }
-      this.logger.log(`Message ${event.message.channelMessageId} already exists, skipping`);
+      this.logger.log(`Message ${maskMessageId(event.message.channelMessageId)} already exists, skipping`);
       return;
     }
 
@@ -589,7 +588,7 @@ export class WebhookService {
       const configuredProvider: WhatsAppProvider = resolvedConfig?.whatsappProvider ?? 'twilio';
       if (configuredProvider !== inboundProvider) {
         this.logger.log(
-          `Skip ${inboundProvider} inbound ${event.message.channelMessageId}: channel ${channelConfigId ?? '-'} uses ${configuredProvider}`,
+          `Skip ${inboundProvider} inbound ${maskMessageId(event.message.channelMessageId)}: channel ${channelConfigId ?? '-'} uses ${configuredProvider}`,
         );
         return;
       }
@@ -641,7 +640,7 @@ export class WebhookService {
       try {
         resolvedCredentials = await this.options.channelCredentialsResolver(channelConfigId);
       } catch (error) {
-        this.logger.warn(`Failed to resolve credentials for channelConfigId ${channelConfigId}: ${error}`);
+        this.logger.warn(`Failed to resolve credentials for channelConfigId ${channelConfigId}: ${errorText(error)}`);
       }
     }
 
@@ -741,7 +740,7 @@ export class WebhookService {
             transformedMetadata = result.metadata ?? null;
           }
         } catch (error) {
-          this.logger.warn(`Media URL transform failed, storing null: ${error}`);
+          this.logger.warn(`Media URL transform failed, storing null: ${errorText(error)}`);
           mediaUrl = null;
         }
       }
@@ -795,7 +794,7 @@ export class WebhookService {
         (await this.messageRepository.findByChannelMessageId(event.message.channelMessageId))
       ) {
         this.logger.warn(
-          `Message ${event.message.channelMessageId} was saved concurrently (unique violation), skipping`,
+          `Message ${maskMessageId(event.message.channelMessageId)} was saved concurrently (unique violation), skipping`,
         );
         return;
       }
@@ -840,7 +839,7 @@ export class WebhookService {
     let updatedConversation = await this.conversationRepository.update(conversation.id, updateData);
 
     this.logger.log(
-      `Message saved: ${event.message.channelMessageId} in conversation ${conversation.id}`,
+      `Message saved: ${maskMessageId(event.message.channelMessageId)} in conversation ${conversation.id}`,
     );
 
     // Instagram: resolve username BEFORE WebSocket emit so CRM gets the display name on the first event
@@ -876,7 +875,7 @@ export class WebhookService {
           }
         } catch (error) {
           this.logger.warn(
-            `Failed to resolve Instagram username for ${maskIdentifier(event.contactIdentifier)}: ${error}`,
+            `Failed to resolve Instagram username for ${maskIdentifier(event.contactIdentifier)}: ${errorText(error)}`,
           );
           // Graceful degradation: proceed with numeric ID
         }
@@ -897,7 +896,7 @@ export class WebhookService {
           channel,
         }),
       ).catch((err) => {
-        this.logger.warn(`onNewInboundConversation callback failed: ${err}`);
+        this.logger.warn(`onNewInboundConversation callback failed: ${errorText(err)}`);
       });
     }
 
@@ -950,7 +949,7 @@ export class WebhookService {
         // Cloud API 수신은 채널을 모르면 공급사를 판정할 수 없어 건너뛰게 된다. 200 을 주면 Meta 가 다시
         // 보내지 않아 메시지가 사라지므로, 던져서 500 → 재전송을 탄다. Twilio 경로는 지금처럼 진행한다.
         if (inboundProvider === 'meta_cloud') throw error;
-        this.logger.warn(`Failed to resolve channel config: ${error}`);
+        this.logger.warn(`Failed to resolve channel config: ${errorText(error)}`);
       }
     }
 
@@ -981,13 +980,13 @@ export class WebhookService {
     const conversation = await this.conversationRepository.findOne(message.conversationId);
     if (!conversation) {
       this.logger.warn(
-        `Inbound hook retry skipped for ${message.channelMessageId}: conversation ${message.conversationId} not found`,
+        `Inbound hook retry skipped for ${maskMessageId(message.channelMessageId)}: conversation ${message.conversationId} not found`,
       );
       return;
     }
     const resolved = await this.resolveInboundChannel(event, channel, preResolvedConfig, inboundProvider);
 
-    this.logger.log(`Retrying inbound hook for ${message.channelMessageId}`);
+    this.logger.log(`Retrying inbound hook for ${maskMessageId(message.channelMessageId)}`);
     await this.runInboundHook(
       {
         channel,
@@ -1030,10 +1029,10 @@ export class WebhookService {
       }
     } catch (error) {
       if (redeliversOnFailure(hookEvent.channel, inboundProvider)) {
-        this.logger.error(`Inbound hook failed for ${messageId} — 실패 응답으로 재전송을 기다린다: ${errorText(error)}`);
+        this.logger.error(`Inbound hook failed for ${maskMessageId(messageId)} — 실패 응답으로 재전송을 기다린다: ${errorText(error)}`);
         throw error;
       }
-      this.logger.error(`Inbound hook failed for ${messageId} (재전송 없음): ${errorText(error)}`);
+      this.logger.error(`Inbound hook failed for ${maskMessageId(messageId)} (재전송 없음): ${errorText(error)}`);
     }
   }
 
@@ -1080,7 +1079,7 @@ export class WebhookService {
         ? { url: result, metadata: {} }
         : { url: result.url, metadata: result.metadata ?? {} };
     } catch (error) {
-      this.logger.warn(`미디어 ${ref.id} 업로드 실패 — URL 없이 저장: ${error}`);
+      this.logger.warn(`미디어 ${ref.id} 업로드 실패 — URL 없이 저장: ${errorText(error)}`);
       return { url: null, metadata: { mediaUploadFailed: true } };
     }
   }
@@ -1119,7 +1118,7 @@ export class WebhookService {
         }
       } catch (error) {
         this.logger.warn(
-          `[Background] Failed to save Instagram profile for ${maskIdentifier(contactIdentifier)}: ${error}`,
+          `[Background] Failed to save Instagram profile for ${maskIdentifier(contactIdentifier)}: ${errorText(error)}`,
         );
       }
     })();
@@ -1184,11 +1183,11 @@ export class WebhookService {
     try {
       message = await this.messageRepository.findByChannelMessageId(messageId);
     } catch (error) {
-      this.logger.warn(`Status lookup failed for ${messageId}, updating without order check: ${error}`);
+      this.logger.warn(`Status lookup failed for ${maskMessageId(messageId)}, updating without order check: ${errorText(error)}`);
     }
     if (message && isStatusRegression(message.status, status)) {
       this.logger.log(
-        `Skip out-of-order status for ${messageId}: ${message.status} -> ${status}`,
+        `Skip out-of-order status for ${maskMessageId(messageId)}: ${message.status} -> ${status}`,
       );
       return;
     }
@@ -1196,7 +1195,7 @@ export class WebhookService {
     await this.messageService.updateStatus(messageId, status, errorMetadata);
 
     this.logger.log(
-      `Message status updated: ${messageId} -> ${status}${errorMetadata ? ` (error: ${errorCode} - ${errorMessage})` : ''}`,
+      `Message status updated: ${maskMessageId(messageId)} -> ${status}${errorMetadata ? ` (error: ${errorCode} - ${redactDigits(errorMessage ?? '')})` : ''}`,
     );
 
     if (message && this.omnichannelGateway) {
@@ -1208,7 +1207,7 @@ export class WebhookService {
       );
 
       this.logger.log(
-        `🔔 Broadcast message status update: ${messageId} -> ${status}`,
+        `🔔 Broadcast message status update: ${maskMessageId(messageId)} -> ${status}`,
       );
     }
 
@@ -1245,12 +1244,12 @@ export class WebhookService {
     } catch (error) {
       if (redeliversOnFailure(hookEvent.channel, inboundProvider)) {
         this.logger.error(
-          `Status hook failed for ${hookEvent.messageId} -> ${hookEvent.status} — 실패 응답으로 재전송을 기다린다: ${errorText(error)}`,
+          `Status hook failed for ${maskMessageId(hookEvent.messageId)} -> ${hookEvent.status} — 실패 응답으로 재전송을 기다린다: ${errorText(error)}`,
         );
         throw error;
       }
       this.logger.error(
-        `Status hook failed for ${hookEvent.messageId} -> ${hookEvent.status} (재전송 없음): ${errorText(error)}`,
+        `Status hook failed for ${maskMessageId(hookEvent.messageId)} -> ${hookEvent.status} (재전송 없음): ${errorText(error)}`,
       );
     }
   }
@@ -1265,7 +1264,7 @@ export class WebhookService {
     // Find the target message by channelMessageId
     const message = await this.messageRepository.findByChannelMessageId(targetMessageId);
     if (!message) {
-      this.logger.warn(`Reaction target message not found: ${targetMessageId}`);
+      this.logger.warn(`Reaction target message not found: ${maskMessageId(targetMessageId)}`);
       return;
     }
 

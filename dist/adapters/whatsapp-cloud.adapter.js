@@ -17,6 +17,7 @@ exports.WhatsAppCloudAdapter = void 0;
 const common_1 = require("@nestjs/common");
 const interfaces_1 = require("../interfaces");
 const whatsapp_cloud_1 = require("../providers/whatsapp-cloud");
+const redact_1 = require("../utils/redact");
 const RECIPIENT_ERROR = '수신자가 비어 있거나 번호 · BSUID 모양이 아니다';
 let WhatsAppCloudAdapter = WhatsAppCloudAdapter_1 = class WhatsAppCloudAdapter {
     logger = new common_1.Logger(WhatsAppCloudAdapter_1.name);
@@ -146,7 +147,7 @@ let WhatsAppCloudAdapter = WhatsAppCloudAdapter_1 = class WhatsAppCloudAdapter {
         const response = await (0, whatsapp_cloud_1.callGraph)(`${(0, whatsapp_cloud_1.graphRoot)(config.graphApiVersion)}/${encodeURIComponent(config.phoneNumberId)}/${route}`, { method: 'POST', accessToken: config.accessToken, body: payload });
         if (!response.ok) {
             const error = (0, whatsapp_cloud_1.formatGraphError)(response.error);
-            this.logger.error(`Cloud API ${label} 발송 실패: ${error}`);
+            this.logger.error(`Cloud API ${label} 발송 실패: ${(0, redact_1.redactDigits)(error, 1000)}`);
             return {
                 success: false,
                 error,
@@ -158,7 +159,7 @@ let WhatsAppCloudAdapter = WhatsAppCloudAdapter_1 = class WhatsAppCloudAdapter {
             this.logger.error(`Cloud API ${label} 응답에 메시지 id 가 없다`);
             return { success: false, error: 'Cloud API 응답에 메시지 id 가 없다' };
         }
-        this.logger.log(`Cloud API ${label} 발송: ${id}`);
+        this.logger.log(`Cloud API ${label} 발송: ${(0, redact_1.maskMessageId)(id)}`);
         return { success: true, channelMessageId: id };
     }
 };
