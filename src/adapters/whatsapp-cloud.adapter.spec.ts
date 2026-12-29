@@ -320,6 +320,18 @@ describe('WhatsAppCloudAdapter', () => {
     });
   });
 
+  it('발송 로그에는 메시지 id 의 끝자리만 — wamid 는 고객 번호를 담고 있다. 돌려주는 값은 전체 (MD-772)', async () => {
+    const WAMID = 'wamid.HQsxMjAyNTU1MDE0MhUCABEYEjNFQjBBMUIyQzNENEU1RjZBNwA=';
+    fetchSpy.mockResolvedValueOnce(okSend(WAMID));
+    const logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+
+    const result = await new WhatsAppCloudAdapter(moduleOptions).sendMessage('12025550142', { type: 'text', text: 'Halo' }, channel);
+
+    expect(result).toEqual({ success: true, channelMessageId: WAMID });
+    expect(JSON.stringify(logSpy.mock.calls)).toContain('wamid.…NEU1RjZBNwA=');
+    expect(JSON.stringify(logSpy.mock.calls)).not.toContain(WAMID);
+  });
+
   describe('마케팅 템플릿 경로 (marketingMessages)', () => {
     const mmOptions = {
       whatsappCloud: { ...moduleOptions.whatsappCloud, marketingMessages: true },

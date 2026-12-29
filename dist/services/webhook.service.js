@@ -483,7 +483,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
                 await this.retryInboundHook(existingMessage, event, channel, preResolvedConfig, inboundProvider);
                 return;
             }
-            this.logger.log(`Message ${event.message.channelMessageId} already exists, skipping`);
+            this.logger.log(`Message ${(0, redact_1.maskMessageId)(event.message.channelMessageId)} already exists, skipping`);
             return;
         }
         // Resolve clinic/channel config from webhook identifier (멀티테넌트)
@@ -493,7 +493,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
         if (channel === 'whatsapp' && inboundProvider) {
             const configuredProvider = resolvedConfig?.whatsappProvider ?? 'twilio';
             if (configuredProvider !== inboundProvider) {
-                this.logger.log(`Skip ${inboundProvider} inbound ${event.message.channelMessageId}: channel ${channelConfigId ?? '-'} uses ${configuredProvider}`);
+                this.logger.log(`Skip ${inboundProvider} inbound ${(0, redact_1.maskMessageId)(event.message.channelMessageId)}: channel ${channelConfigId ?? '-'} uses ${configuredProvider}`);
                 return;
             }
         }
@@ -667,7 +667,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
         catch (error) {
             if ((0, unique_violation_1.isUniqueViolation)(error) &&
                 (await this.messageRepository.findByChannelMessageId(event.message.channelMessageId))) {
-                this.logger.warn(`Message ${event.message.channelMessageId} was saved concurrently (unique violation), skipping`);
+                this.logger.warn(`Message ${(0, redact_1.maskMessageId)(event.message.channelMessageId)} was saved concurrently (unique violation), skipping`);
                 return;
             }
             throw error;
@@ -702,7 +702,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
             }
         }
         let updatedConversation = await this.conversationRepository.update(conversation.id, updateData);
-        this.logger.log(`Message saved: ${event.message.channelMessageId} in conversation ${conversation.id}`);
+        this.logger.log(`Message saved: ${(0, redact_1.maskMessageId)(event.message.channelMessageId)} in conversation ${conversation.id}`);
         // Instagram: resolve username BEFORE WebSocket emit so CRM gets the display name on the first event
         if (channel === 'instagram' && event.contactIdentifier) {
             const needsUsernameResolution = !updatedConversation.contactName || /^\d+$/.test(updatedConversation.contactName);
@@ -793,11 +793,11 @@ let WebhookService = WebhookService_1 = class WebhookService {
     async retryInboundHook(message, event, channel, preResolvedConfig, inboundProvider) {
         const conversation = await this.conversationRepository.findOne(message.conversationId);
         if (!conversation) {
-            this.logger.warn(`Inbound hook retry skipped for ${message.channelMessageId}: conversation ${message.conversationId} not found`);
+            this.logger.warn(`Inbound hook retry skipped for ${(0, redact_1.maskMessageId)(message.channelMessageId)}: conversation ${message.conversationId} not found`);
             return;
         }
         const resolved = await this.resolveInboundChannel(event, channel, preResolvedConfig, inboundProvider);
-        this.logger.log(`Retrying inbound hook for ${message.channelMessageId}`);
+        this.logger.log(`Retrying inbound hook for ${(0, redact_1.maskMessageId)(message.channelMessageId)}`);
         await this.runInboundHook({
             channel,
             provider: channel === 'whatsapp' ? (inboundProvider ?? 'twilio') : null,
@@ -832,10 +832,10 @@ let WebhookService = WebhookService_1 = class WebhookService {
         }
         catch (error) {
             if (redeliversOnFailure(hookEvent.channel, inboundProvider)) {
-                this.logger.error(`Inbound hook failed for ${messageId} — 실패 응답으로 재전송을 기다린다: ${errorText(error)}`);
+                this.logger.error(`Inbound hook failed for ${(0, redact_1.maskMessageId)(messageId)} — 실패 응답으로 재전송을 기다린다: ${errorText(error)}`);
                 throw error;
             }
-            this.logger.error(`Inbound hook failed for ${messageId} (재전송 없음): ${errorText(error)}`);
+            this.logger.error(`Inbound hook failed for ${(0, redact_1.maskMessageId)(messageId)} (재전송 없음): ${errorText(error)}`);
         }
     }
     /**
@@ -945,17 +945,17 @@ let WebhookService = WebhookService_1 = class WebhookService {
             message = await this.messageRepository.findByChannelMessageId(messageId);
         }
         catch (error) {
-            this.logger.warn(`Status lookup failed for ${messageId}, updating without order check: ${error}`);
+            this.logger.warn(`Status lookup failed for ${(0, redact_1.maskMessageId)(messageId)}, updating without order check: ${error}`);
         }
         if (message && isStatusRegression(message.status, status)) {
-            this.logger.log(`Skip out-of-order status for ${messageId}: ${message.status} -> ${status}`);
+            this.logger.log(`Skip out-of-order status for ${(0, redact_1.maskMessageId)(messageId)}: ${message.status} -> ${status}`);
             return;
         }
         await this.messageService.updateStatus(messageId, status, errorMetadata);
-        this.logger.log(`Message status updated: ${messageId} -> ${status}${errorMetadata ? ` (error: ${errorCode} - ${errorMessage})` : ''}`);
+        this.logger.log(`Message status updated: ${(0, redact_1.maskMessageId)(messageId)} -> ${status}${errorMetadata ? ` (error: ${errorCode} - ${errorMessage})` : ''}`);
         if (message && this.omnichannelGateway) {
             this.omnichannelGateway.emitMessageStatusUpdate(message.conversationId, messageId, status, errorMetadata);
-            this.logger.log(`🔔 Broadcast message status update: ${messageId} -> ${status}`);
+            this.logger.log(`🔔 Broadcast message status update: ${(0, redact_1.maskMessageId)(messageId)} -> ${status}`);
         }
         await this.runStatusHook({
             channel,
@@ -983,10 +983,10 @@ let WebhookService = WebhookService_1 = class WebhookService {
         }
         catch (error) {
             if (redeliversOnFailure(hookEvent.channel, inboundProvider)) {
-                this.logger.error(`Status hook failed for ${hookEvent.messageId} -> ${hookEvent.status} — 실패 응답으로 재전송을 기다린다: ${errorText(error)}`);
+                this.logger.error(`Status hook failed for ${(0, redact_1.maskMessageId)(hookEvent.messageId)} -> ${hookEvent.status} — 실패 응답으로 재전송을 기다린다: ${errorText(error)}`);
                 throw error;
             }
-            this.logger.error(`Status hook failed for ${hookEvent.messageId} -> ${hookEvent.status} (재전송 없음): ${errorText(error)}`);
+            this.logger.error(`Status hook failed for ${(0, redact_1.maskMessageId)(hookEvent.messageId)} -> ${hookEvent.status} (재전송 없음): ${errorText(error)}`);
         }
     }
     async handleReactionEvent(event) {
@@ -996,7 +996,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
         // Find the target message by channelMessageId
         const message = await this.messageRepository.findByChannelMessageId(targetMessageId);
         if (!message) {
-            this.logger.warn(`Reaction target message not found: ${targetMessageId}`);
+            this.logger.warn(`Reaction target message not found: ${(0, redact_1.maskMessageId)(targetMessageId)}`);
             return;
         }
         // Find the conversation

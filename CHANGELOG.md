@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.22.1] - 2026-12-29
+
+### Fixed
+
+- 로그에 고객 번호 · 이름 · 메시지 본문을 남기지 않는다. (MD-772)
+  - `OmnichannelGateway` 가 소켓 payload 를 통째로 적던 로그 4곳(새 메시지 · 대화 갱신 · 리액션 · 메시지 상태)은 이벤트 이름과 대화 · 메시지 id, 상태 · 오류 코드만 남긴다.
+  - Cloud API 메시지 id(`wamid.…`)는 base64 안에 고객 번호를 담고 있다. 패키지 로그에는 끝 12자리만 남긴다(`wamid.…NEU1RjZBNwA=`). Twilio SID · Instagram mid 는 그대로 남긴다.
+
+### 소비처가 알아야 할 것
+
+- 소켓 이벤트 이름 · payload, 저장하는 값, 훅에 넘기는 값은 바뀌지 않는다. 로그 문구만 바뀐다.
+- 로그의 `wamid` 로 메시지를 찾을 때는 끝자리로 찾는다(`channel_message_id LIKE '%<끝 12자리>'`).
+- 1.21.1 이하에서 올리면 1.22.0 의 서명 없는 Twilio 웹훅 거부도 함께 들어간다 — 아래 1.22.0 의 '소비처가 알아야 할 것'을 먼저 본다.
+
 ## [1.22.0] - 2026-12-23
 
 ### Changed

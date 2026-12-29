@@ -13,6 +13,7 @@ import type { AdapterCredentialsOverride, ChannelAdapter } from '../adapters/cha
 import { ConversationService } from './conversation.service';
 import type { MessageDirection, MessageStatus, SendMessageResult } from '../types';
 import { isUniqueViolation } from './unique-violation';
+import { maskMessageId } from '../utils/redact';
 import {
   encodeCloudTemplateId,
   parseCloudTemplateId,
@@ -331,7 +332,7 @@ export class MessageService {
         : null;
       if (!existing) throw error;
       this.logger.warn(
-        `Message ${channelMessageId} was saved concurrently (unique violation), using the saved row`,
+        `Message ${maskMessageId(channelMessageId)} was saved concurrently (unique violation), using the saved row`,
       );
       message = existing;
     }
@@ -386,7 +387,7 @@ export class MessageService {
     );
 
     if (existing) {
-      this.logger.log(`Message ${data.channelMessageId} already exists`);
+      this.logger.log(`Message ${maskMessageId(data.channelMessageId)} already exists`);
       return existing;
     }
 
@@ -605,13 +606,13 @@ export class MessageService {
           trackedId = newId;
         } catch (error) {
           this.logger.warn(
-            `Message ${messageId} resent as ${newId}, but updating channelMessageId failed — ` +
-              `status callbacks for ${newId} will not reach this message: ${error}`,
+            `Message ${messageId} resent as ${maskMessageId(newId)}, but updating channelMessageId failed — ` +
+              `status callbacks for ${maskMessageId(newId)} will not reach this message: ${error}`,
           );
         }
       } else {
         this.logger.warn(
-          `Message ${messageId} resent as ${newId}, but messageRepository.updateChannelMessageId is not implemented — ` +
+          `Message ${messageId} resent as ${maskMessageId(newId)}, but messageRepository.updateChannelMessageId is not implemented — ` +
             'later status callbacks for the resent message will not be recorded',
         );
       }
@@ -623,7 +624,7 @@ export class MessageService {
       errorMessage: undefined,
     });
 
-    this.logger.log(`Message ${messageId} resent successfully (new id: ${newId})`);
+    this.logger.log(`Message ${messageId} resent successfully (new id: ${maskMessageId(newId)})`);
 
     return this.findOne(messageId);
   }

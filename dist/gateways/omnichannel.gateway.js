@@ -14,6 +14,10 @@ exports.OmnichannelGateway = void 0;
 const websockets_1 = require("@nestjs/websockets");
 const socket_io_1 = require("socket.io");
 const common_1 = require("@nestjs/common");
+const redact_1 = require("../utils/redact");
+/**
+ * 소켓 payload 에는 고객 번호 · 이름 · 본문이 있다. 로그에는 payload 를 싣지 않고 이벤트 이름과 id 만 남긴다.
+ */
 let OmnichannelGateway = OmnichannelGateway_1 = class OmnichannelGateway {
     logger = new common_1.Logger(OmnichannelGateway_1.name);
     server;
@@ -44,7 +48,7 @@ let OmnichannelGateway = OmnichannelGateway_1 = class OmnichannelGateway {
                 createdAt: message.createdAt,
             },
         };
-        this.logger.log(`📤 Emitting ${eventName}: ${JSON.stringify(payload)}`);
+        this.logger.log(`📤 Emitting ${eventName} (message ${message.id})`);
         this.server.emit(eventName, payload);
         // 전역 new_message 이벤트 (CRM에서 대화 ID 모를 때 사용)
         this.server.emit('new_message', payload);
@@ -70,7 +74,7 @@ let OmnichannelGateway = OmnichannelGateway_1 = class OmnichannelGateway {
             channelConfigRegion: conversation.channelConfigRegion ?? null,
             lastMessageDirection: conversation.lastMessageDirection ?? null,
         };
-        this.logger.log(`📤 Emitting conversation:update: ${JSON.stringify(payload)}`);
+        this.logger.log(`📤 Emitting conversation:update (conversation ${conversation.id})`);
         this.server.emit('conversation:update', payload);
     }
     /**
@@ -87,7 +91,7 @@ let OmnichannelGateway = OmnichannelGateway_1 = class OmnichannelGateway {
      */
     emitMessageReaction(conversationId, data) {
         const payload = { conversationId, ...data };
-        this.logger.log(`📤 Emitting message:reaction: ${JSON.stringify(payload)}`);
+        this.logger.log(`📤 Emitting message:reaction (conversation ${conversationId}, message ${(0, redact_1.maskMessageId)(data.messageId)}, ${data.action})`);
         this.server.emit('message:reaction', payload);
     }
     /**
@@ -101,7 +105,7 @@ let OmnichannelGateway = OmnichannelGateway_1 = class OmnichannelGateway {
             status,
             ...(errorMetadata && errorMetadata),
         };
-        this.logger.log(`📤 Emitting ${eventName}: ${JSON.stringify(payload)}`);
+        this.logger.log(`📤 Emitting ${eventName} (message ${(0, redact_1.maskMessageId)(channelMessageId)}, ${status}${errorMetadata?.errorCode ? `, error ${errorMetadata.errorCode}` : ''})`);
         this.server.emit(eventName, payload);
         // 전역 이벤트도 발송 (대화 ID 모를 때를 위해)
         this.server.emit('message:status', payload);

@@ -7,7 +7,11 @@ import {
 import { Server, Socket } from 'socket.io';
 import { Logger } from '@nestjs/common';
 import type { IMessage, IConversation } from '../interfaces';
+import { maskMessageId } from '../utils/redact';
 
+/**
+ * 소켓 payload 에는 고객 번호 · 이름 · 본문이 있다. 로그에는 payload 를 싣지 않고 이벤트 이름과 id 만 남긴다.
+ */
 @WebSocketGateway({
   namespace: 'omnichannel',
   cors: {
@@ -54,7 +58,7 @@ export class OmnichannelGateway
     };
     
     this.logger.log(
-      `📤 Emitting ${eventName}: ${JSON.stringify(payload)}`,
+      `📤 Emitting ${eventName} (message ${message.id})`,
     );
     
     this.server.emit(eventName, payload);
@@ -86,7 +90,7 @@ export class OmnichannelGateway
     };
     
     this.logger.log(
-      `📤 Emitting conversation:update: ${JSON.stringify(payload)}`,
+      `📤 Emitting conversation:update (conversation ${conversation.id})`,
     );
     
     this.server.emit('conversation:update', payload);
@@ -117,7 +121,7 @@ export class OmnichannelGateway
     const payload = { conversationId, ...data };
 
     this.logger.log(
-      `📤 Emitting message:reaction: ${JSON.stringify(payload)}`,
+      `📤 Emitting message:reaction (conversation ${conversationId}, message ${maskMessageId(data.messageId)}, ${data.action})`,
     );
 
     this.server.emit('message:reaction', payload);
@@ -141,7 +145,7 @@ export class OmnichannelGateway
     };
     
     this.logger.log(
-      `📤 Emitting ${eventName}: ${JSON.stringify(payload)}`,
+      `📤 Emitting ${eventName} (message ${maskMessageId(channelMessageId)}, ${status}${errorMetadata?.errorCode ? `, error ${errorMetadata.errorCode}` : ''})`,
     );
     
     this.server.emit(eventName, payload);

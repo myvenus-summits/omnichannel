@@ -32,6 +32,7 @@ import {
   type DownloadedMedia,
   type WhatsAppCloudTemplate,
 } from '../providers/whatsapp-cloud';
+import { maskMessageId } from '../utils/redact';
 
 /**
  * WhatsApp Cloud API(Meta 직결) 어댑터 — AXRND-188.
@@ -252,7 +253,7 @@ export class WhatsAppCloudAdapter implements ChannelAdapter {
       this.logger.error(`Cloud API ${label} 응답에 메시지 id 가 없다`);
       return { success: false, error: 'Cloud API 응답에 메시지 id 가 없다' };
     }
-    this.logger.log(`Cloud API ${label} 발송: ${id}`);
+    this.logger.log(`Cloud API ${label} 발송: ${maskMessageId(id)}`);
     return { success: true, channelMessageId: id };
   }
 }

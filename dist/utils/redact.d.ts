@@ -9,6 +9,15 @@
  */
 export declare function maskIdentifier(value: string | null | undefined): string;
 /**
+ * 로그에 실을 공급사 메시지 id — Cloud API 의 `wamid.` 는 base64 안에 고객 번호를 담고 있어 끝 12자리만 남긴다.
+ *
+ * 12자리면 메시지끼리 구분되고 번호는 나오지 않는다(8자리는 가끔 겹친다). 전체 id 는 끝자리로 DB 에서 찾는다.
+ * 번호가 들어 있지 않은 id(Twilio SID · Instagram mid · `local-…`)는 그대로 둔다 — 공급사 콘솔에서 찾을 때 쓴다.
+ *
+ * - `wamid.HQsxMjAyNTU1MDE0MhUCABEYEjNFQjBBMUIyQzNENEU1RjZBNwA=` → `wamid.…NEU1RjZBNwA=`
+ */
+export declare function maskMessageId(id: string | number | null | undefined): string;
+/**
  * 로그에 실을 남의 문자열(호스트 훅이 던진 오류 메시지 등)에서 번호처럼 보이는 숫자열(6자리 이상)을 끝 4자리만
  * 남기고 가린다 — 호스트 오류 메시지에 고객 번호가 실려 와도 패키지 로그에는 남기지 않는다. 기본 300자에서 자른다.
  *

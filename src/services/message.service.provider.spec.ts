@@ -140,6 +140,41 @@ describe('MessageService — WhatsApp 공급사 선택 (AXRND-188)', () => {
     });
   });
 
+  describe('저장 로그의 메시지 id (MD-772)', () => {
+    const WAMID = 'wamid.HQsxMjAyNTU1MDE0MhUCABEYEjNFQjBBMUIyQzNENEU1RjZBNwA=';
+
+    it('발송 직후 동시 저장 — 경고에 끝자리만 남긴다', async () => {
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      cloud.sendMessage.mockResolvedValue({ success: true, channelMessageId: WAMID });
+      messageRepository.create.mockRejectedValue(Object.assign(new Error('duplicate key'), { code: '23505' }));
+      messageRepository.findByChannelMessageId.mockResolvedValue({ ...failedMessage, channelMessageId: WAMID });
+
+      const result = await build().sendMessage(501, { contentType: 'text', contentText: 'Halo' }, 1);
+
+      expect(result.channelMessageId).toBe(WAMID);
+      const logged = JSON.stringify(warnSpy.mock.calls);
+      expect(logged).toContain('Message wamid.…NEU1RjZBNwA= was saved concurrently');
+      expect(logged).not.toContain(WAMID);
+    });
+
+    it('이미 저장된 수신 메시지 — 끝자리만 남긴다', async () => {
+      const logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      messageRepository.findByChannelMessageId.mockResolvedValue({ ...failedMessage, channelMessageId: WAMID });
+
+      await build().createFromWebhook(501, {
+        channelMessageId: WAMID,
+        direction: 'inbound',
+        contentType: 'text',
+        contentText: 'Halo',
+        timestamp: new Date('2026-12-10T00:00:00Z'),
+      });
+
+      const logged = JSON.stringify(logSpy.mock.calls);
+      expect(logged).toContain('Message wamid.…NEU1RjZBNwA= already exists');
+      expect(logged).not.toContain(WAMID);
+    });
+  });
+
   describe('템플릿', () => {
     it('ContentSid 를 호스트 변환 함수로 바꿔 Cloud 템플릿으로 보내고, 둘 다 기록한다', async () => {
       templateResolver.mockResolvedValue({ name: 'booking_reminder', language: 'id' });
@@ -251,6 +286,39 @@ describe('MessageService — WhatsApp 공급사 선택 (AXRND-188)', () => {
       await build().resendMessage(9001);
       expect(messageRepository.updateChannelMessageId).not.toHaveBeenCalled();
       expect(messageRepository.updateStatus).toHaveBeenCalledWith('wamid.OLD', 'sent', expect.anything());
+    });
+
+    it('로그에는 새 id 의 끝자리만 남긴다 — wamid 는 고객 번호를 담고 있다 (MD-772)', async () => {
+      const WAMID = 'wamid.HQsxMjAyNTU1MDE0MhUCABEYEjNFQjBBMUIyQzNENEU1RjZBNwA=';
+      const logSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      cloud.sendMessage.mockResolvedValue({ success: true, channelMessageId: WAMID });
+
+      await build().resendMessage(9001);
+      expect(messageRepository.updateChannelMessageId).toHaveBeenCalledWith(9001, WAMID);
+      messageRepository.updateChannelMessageId!.mockRejectedValue(new Error('unique violation'));
+      await build().resendMessage(9001);
+
+      const logged = JSON.stringify([...logSpy.mock.calls, ...warnSpy.mock.calls]);
+      expect(logged).toContain('resent successfully (new id: wamid.…NEU1RjZBNwA=)');
+      expect(logged).toContain('resent as wamid.…NEU1RjZBNwA=, but updating');
+      expect(logged).not.toContain(WAMID);
+    });
+
+    it('저장소가 id 변경을 지원하지 않을 때의 경고에도 끝자리만 남긴다 (MD-772)', async () => {
+      const WAMID = 'wamid.HQsxMjAyNTU1MDE0MhUCABEYEjNFQjBBMUIyQzNENEU1RjZBNwA=';
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      cloud.sendMessage.mockResolvedValue({ success: true, channelMessageId: WAMID });
+      const original = messageRepository.updateChannelMessageId;
+      messageRepository.updateChannelMessageId = undefined;
+      try {
+        await build().resendMessage(9001);
+      } finally {
+        messageRepository.updateChannelMessageId = original;
+      }
+      const logged = JSON.stringify(warnSpy.mock.calls);
+      expect(logged).toContain('resent as wamid.…NEU1RjZBNwA=, but messageRepository');
+      expect(logged).not.toContain(WAMID);
     });
 
     it('재발송 실패면 아무것도 바꾸지 않는다', async () => {
