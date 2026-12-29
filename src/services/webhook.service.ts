@@ -68,10 +68,9 @@ function externalIdOf(event: NormalizedWebhookEvent): string | null {
   );
 }
 
-/** 로그에 싣는 id 끝자리 — wamid 는 base64 로 고객 번호를 담고 있어 전체를 남기지 않는다. */
+/** 로그에 싣는 메시지 id — 다른 로그와 같은 모양이라 끝자리로 함께 찾는다. */
 function tailOf(id: string | null): string {
-  if (!id) return '(id 없음)';
-  return id.length > 8 ? `…${id.slice(-8)}` : id;
+  return id ? maskMessageId(id) : '(id 없음)';
 }
 
 /** 훅이 실패했을 때 웹훅을 실패로 끝내면 공급사가 다시 보내 주는 경로인가(Cloud API · Instagram). */

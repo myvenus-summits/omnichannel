@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
   - Cloud API 메시지 id(`wamid.…`)는 base64 안에 고객 번호를 담고 있다. 패키지 로그에는 끝 12자리만 남긴다(`wamid.…NEU1RjZBNwA=`). Twilio SID · Instagram mid 는 그대로 남긴다.
   - `InstagramAdapter` 의 프로필 조회 · 광고 유입 · 수신 동의 로그 6곳은 Instagram 사용자 id 를 끝 4자리만 남기고, 사용자 이름은 남기지 않는다.
   - 공급사 · 호스트 오류를 그대로 넘기던 로그(발송 · 조회 · 웹훅 처리 실패, 실패 상태의 오류 문구)는 번호를 가린 문자열로 남긴다. Twilio 오류 문구에는 수신 번호가 실려 온다.
+  - 웹훅 처리 실패 · 격리(`inbound_event_quarantined`) 로그의 메시지 id 도 같은 모양으로 맞췄다. 끝 8자리는 서로 다른 메시지끼리 자주 겹쳤다. 표식 문자열은 그대로라 알람 필터는 바꾸지 않는다.
   - 숫자열을 가리는 기준을 6자리에서 8자리로 올렸다. Meta 오류 코드(`131047`) · `error_subcode` 가 로그에 그대로 남는다.
 
 ### 소비처가 알아야 할 것
