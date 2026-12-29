@@ -530,7 +530,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
                 resolvedCredentials = await this.options.channelCredentialsResolver(channelConfigId);
             }
             catch (error) {
-                this.logger.warn(`Failed to resolve credentials for channelConfigId ${channelConfigId}: ${error}`);
+                this.logger.warn(`Failed to resolve credentials for channelConfigId ${channelConfigId}: ${errorText(error)}`);
             }
         }
         // Use existing contactName; for Instagram, resolve username asynchronously after message is saved
@@ -619,7 +619,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
                     }
                 }
                 catch (error) {
-                    this.logger.warn(`Media URL transform failed, storing null: ${error}`);
+                    this.logger.warn(`Media URL transform failed, storing null: ${errorText(error)}`);
                     mediaUrl = null;
                 }
             }
@@ -723,7 +723,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
                     }
                 }
                 catch (error) {
-                    this.logger.warn(`Failed to resolve Instagram username for ${(0, redact_1.maskIdentifier)(event.contactIdentifier)}: ${error}`);
+                    this.logger.warn(`Failed to resolve Instagram username for ${(0, redact_1.maskIdentifier)(event.contactIdentifier)}: ${errorText(error)}`);
                     // Graceful degradation: proceed with numeric ID
                 }
             }
@@ -739,7 +739,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
                 message,
                 channel,
             })).catch((err) => {
-                this.logger.warn(`onNewInboundConversation callback failed: ${err}`);
+                this.logger.warn(`onNewInboundConversation callback failed: ${errorText(err)}`);
             });
         }
         if (event.message.direction === 'inbound') {
@@ -774,7 +774,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
                 // 보내지 않아 메시지가 사라지므로, 던져서 500 → 재전송을 탄다. Twilio 경로는 지금처럼 진행한다.
                 if (inboundProvider === 'meta_cloud')
                     throw error;
-                this.logger.warn(`Failed to resolve channel config: ${error}`);
+                this.logger.warn(`Failed to resolve channel config: ${errorText(error)}`);
             }
         }
         return {
@@ -873,7 +873,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
                 : { url: result.url, metadata: result.metadata ?? {} };
         }
         catch (error) {
-            this.logger.warn(`미디어 ${ref.id} 업로드 실패 — URL 없이 저장: ${error}`);
+            this.logger.warn(`미디어 ${ref.id} 업로드 실패 — URL 없이 저장: ${errorText(error)}`);
             return { url: null, metadata: { mediaUploadFailed: true } };
         }
     }
@@ -905,7 +905,7 @@ let WebhookService = WebhookService_1 = class WebhookService {
                 }
             }
             catch (error) {
-                this.logger.warn(`[Background] Failed to save Instagram profile for ${(0, redact_1.maskIdentifier)(contactIdentifier)}: ${error}`);
+                this.logger.warn(`[Background] Failed to save Instagram profile for ${(0, redact_1.maskIdentifier)(contactIdentifier)}: ${errorText(error)}`);
             }
         })();
     }
@@ -945,14 +945,14 @@ let WebhookService = WebhookService_1 = class WebhookService {
             message = await this.messageRepository.findByChannelMessageId(messageId);
         }
         catch (error) {
-            this.logger.warn(`Status lookup failed for ${(0, redact_1.maskMessageId)(messageId)}, updating without order check: ${error}`);
+            this.logger.warn(`Status lookup failed for ${(0, redact_1.maskMessageId)(messageId)}, updating without order check: ${errorText(error)}`);
         }
         if (message && isStatusRegression(message.status, status)) {
             this.logger.log(`Skip out-of-order status for ${(0, redact_1.maskMessageId)(messageId)}: ${message.status} -> ${status}`);
             return;
         }
         await this.messageService.updateStatus(messageId, status, errorMetadata);
-        this.logger.log(`Message status updated: ${(0, redact_1.maskMessageId)(messageId)} -> ${status}${errorMetadata ? ` (error: ${errorCode} - ${errorMessage})` : ''}`);
+        this.logger.log(`Message status updated: ${(0, redact_1.maskMessageId)(messageId)} -> ${status}${errorMetadata ? ` (error: ${errorCode} - ${(0, redact_1.redactDigits)(errorMessage ?? '')})` : ''}`);
         if (message && this.omnichannelGateway) {
             this.omnichannelGateway.emitMessageStatusUpdate(message.conversationId, messageId, status, errorMetadata);
             this.logger.log(`🔔 Broadcast message status update: ${(0, redact_1.maskMessageId)(messageId)} -> ${status}`);

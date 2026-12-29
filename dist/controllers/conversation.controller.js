@@ -20,6 +20,7 @@ const conversation_service_1 = require("../services/conversation.service");
 const message_service_1 = require("../services/message.service");
 const omnichannel_gateway_1 = require("../gateways/omnichannel.gateway");
 const dto_1 = require("../dto");
+const redact_1 = require("../utils/redact");
 let ConversationController = ConversationController_1 = class ConversationController {
     conversationService;
     messageService;
@@ -53,7 +54,7 @@ let ConversationController = ConversationController_1 = class ConversationContro
             this.omnichannelGateway.emitConversationUpdate(conversation);
         }
         catch (err) {
-            this.logger.warn(`Failed to broadcast message ${message.id}: ${err}`);
+            this.logger.warn(`Failed to broadcast message ${message.id}: ${(0, redact_1.redactError)(err)}`);
         }
         return message;
     }

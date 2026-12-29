@@ -116,7 +116,7 @@ let MessageService = MessageService_1 = class MessageService {
             return creds;
         }
         catch (error) {
-            this.logger.warn(`Failed to resolve credentials for channelConfigId=${channelConfigId}`, error);
+            this.logger.warn(`Failed to resolve credentials for channelConfigId=${channelConfigId}`, (0, redact_1.redactError)(error));
             return undefined;
         }
     }
@@ -262,7 +262,7 @@ let MessageService = MessageService_1 = class MessageService {
                 }
             }
             catch (error) {
-                this.logger.warn(`Post-send auto-assignment failed for conversationId=${conversationId}`, error);
+                this.logger.warn(`Post-send auto-assignment failed for conversationId=${conversationId}`, (0, redact_1.redactError)(error));
             }
         }
         return message;
@@ -429,7 +429,7 @@ let MessageService = MessageService_1 = class MessageService {
                 }
                 catch (error) {
                     this.logger.warn(`Message ${messageId} resent as ${(0, redact_1.maskMessageId)(newId)}, but updating channelMessageId failed — ` +
-                        `status callbacks for ${(0, redact_1.maskMessageId)(newId)} will not reach this message: ${error}`);
+                        `status callbacks for ${(0, redact_1.maskMessageId)(newId)} will not reach this message: ${(0, redact_1.redactError)(error)}`);
                 }
             }
             else {

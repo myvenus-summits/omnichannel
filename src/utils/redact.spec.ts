@@ -1,4 +1,4 @@
-import { maskIdentifier, maskMessageId, redactDigits } from './redact';
+import { maskIdentifier, maskMessageId, redactDigits, redactError } from './redact';
 
 describe('maskIdentifier', () => {
   it('채널 접두어 · + 와 끝 4자리만 남긴다', () => {
@@ -49,6 +49,12 @@ describe('maskMessageId', () => {
     expect(maskMessageId(34)).toBe('34');
   });
 
+  it('SID 없는 Twilio 요청에 만든 id 는 번호를 가린다', () => {
+    expect(maskMessageId('wa-fallback-whatsapp:+12025550142-whatsapp:+12125550101')).toBe(
+      'wa-fallback-whatsapp:+*******0142-whatsapp:+*******0101',
+    );
+  });
+
   it('12자리 경계 — 12자리까지는 그대로(번호가 들어갈 길이가 아니다), 13자리부터 줄인다', () => {
     expect(maskMessageId('wamid.ABCDEFGHIJKL')).toBe('wamid.ABCDEFGHIJKL');
     expect(maskMessageId('wamid.xABCDEFGHIJKL')).toBe('wamid.…ABCDEFGHIJKL');
@@ -62,13 +68,42 @@ describe('maskMessageId', () => {
   });
 });
 
+describe('redactError', () => {
+  const PHONE = '12025550142';
+
+  it('Error 는 stack 째 남기되 번호를 가린다', () => {
+    const text = redactError(new Error(`The 'To' number whatsapp:+${PHONE} is not a valid phone number`));
+    expect(text).toContain("The 'To' number whatsapp:+*******0142 is not a valid phone number");
+    expect(text).toContain('redact.spec.ts');
+    expect(text).not.toContain(PHONE);
+  });
+
+  it('공급사 오류 객체는 내용을 펼치고 코드는 남긴다', () => {
+    const text = redactError({ message: `Object with ID '17841400000004321' does not exist`, code: 100, error_subcode: 2534022 });
+    expect(text).toContain("ID '*************4321' does not exist");
+    expect(text).toContain('100');
+    expect(text).toContain('2534022');
+  });
+
+  it('순환 참조 · Error 아닌 값에도 던지지 않는다', () => {
+    const circular: Record<string, unknown> = { to: PHONE };
+    circular.self = circular;
+    expect(redactError(circular)).not.toContain(PHONE);
+    expect(redactError('boom')).toBe('boom');
+    expect(redactError(undefined)).toBe('undefined');
+    expect(redactError(null)).toBe('null');
+  });
+});
+
 describe('redactDigits', () => {
-  it('6자리 이상 숫자열은 끝 4자리만 남긴다', () => {
+  it('8자리 이상 숫자열은 끝 4자리만 남긴다', () => {
     expect(redactDigits('write failed for whatsapp:+12025550142')).toBe('write failed for whatsapp:+*******0142');
     expect(redactDigits('ids 17841400000000001 and 2025550142')).toBe('ids *************0001 and ******0142');
   });
 
-  it('5자리 이하 숫자(오류 코드 · 포트 · 시각)는 그대로', () => {
+  it('7자리 이하 숫자(공급사 오류 코드 · 포트 · 시각)는 그대로 — 8자리부터 가린다', () => {
+    expect(redactDigits('[131047] {"error_subcode":2534022}')).toBe('[131047] {"error_subcode":2534022}');
+    expect(redactDigits('1234567 12345678')).toBe('1234567 ****5678');
     expect(redactDigits('code 63049 at 10:42, port 5432')).toBe('code 63049 at 10:42, port 5432');
   });
 

@@ -1,3 +1,4 @@
+import { inspect } from 'node:util';
 import { InstagramAdapter } from './instagram.adapter';
 import type { OmnichannelModuleOptions } from '../interfaces';
 
@@ -597,13 +598,16 @@ describe('InstagramAdapter', () => {
       const USER = '17841400000004321';
       const MASKED = '*************4321';
       let spies: jest.SpyInstance[];
-      const logged = () => spies.flatMap((s) => s.mock.calls.map((c) => c.map(String).join(' '))).join('\n');
+      // Nest 는 객체 인자를 펼쳐 찍는다 — String() 으로 모으면 '[object Object]' 라 안을 못 본다.
+      const logged = () => spies.flatMap((s) => s.mock.calls.map((c) => c.map((a: unknown) => (typeof a === 'string' ? a : inspect(a))).join(' '))).join('\n');
       const expectMasked = (marker: string) => {
         expect(logged()).toContain(marker);
         expect(logged()).toContain(MASKED);
         for (const secret of [USER, 'budi.santoso', 'Budi Santoso']) expect(logged()).not.toContain(secret);
       };
-      const lookupFailed = { ok: false, status: 400, text: async () => 'nope' };
+      // Graph 오류 본문은 요청한 id 를 되돌려 적는다.
+      const graphError = { error: { message: `Object with ID '${USER}' does not exist`, code: 100, error_subcode: 2534022 } };
+      const lookupFailed = { ok: false, status: 400, text: async () => JSON.stringify(graphError), json: async () => graphError };
 
       beforeEach(async () => {
         const { Logger } = await import('@nestjs/common');
@@ -639,6 +643,24 @@ describe('InstagramAdapter', () => {
         mockFetch.mockResolvedValueOnce(lookupFailed).mockRejectedValueOnce(new Error('timeout'));
         await expect(adapter.fetchUserProfile(USER)).resolves.toBeNull();
         expectMasked(`Conversation participant lookup error for ${MASKED}`);
+      });
+
+      it('조회 실패 — 오류 본문의 id 도 가리고 오류 코드는 남긴다', async () => {
+        mockFetch.mockResolvedValueOnce(lookupFailed).mockResolvedValueOnce(lookupFailed);
+        await expect(adapter.fetchUserProfile(USER)).resolves.toBeNull();
+        expectMasked('Direct profile lookup failed');
+        expectMasked('Conversation participant lookup failed');
+        expect(logged()).toContain('"error_subcode":2534022');
+      });
+
+      it('발송 · 템플릿 실패 — 돌려주는 오류는 그대로', async () => {
+        mockFetch.mockResolvedValueOnce(lookupFailed).mockResolvedValueOnce(lookupFailed);
+        const sent = await adapter.sendMessage(USER, { type: 'text', text: 'hai' });
+        expect(sent.error).toContain(USER);
+        expectMasked('Instagram API error');
+        await adapter.sendTemplateMessage(USER, 'tpl', {});
+        expectMasked('Instagram template API error');
+        expect(logged()).toContain('2534022');
       });
 
       it('광고 유입 · 수신 동의 이벤트의 sender', () => {

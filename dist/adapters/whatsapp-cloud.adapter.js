@@ -147,7 +147,7 @@ let WhatsAppCloudAdapter = WhatsAppCloudAdapter_1 = class WhatsAppCloudAdapter {
         const response = await (0, whatsapp_cloud_1.callGraph)(`${(0, whatsapp_cloud_1.graphRoot)(config.graphApiVersion)}/${encodeURIComponent(config.phoneNumberId)}/${route}`, { method: 'POST', accessToken: config.accessToken, body: payload });
         if (!response.ok) {
             const error = (0, whatsapp_cloud_1.formatGraphError)(response.error);
-            this.logger.error(`Cloud API ${label} 발송 실패: ${error}`);
+            this.logger.error(`Cloud API ${label} 발송 실패: ${(0, redact_1.redactDigits)(error, 1000)}`);
             return {
                 success: false,
                 error,

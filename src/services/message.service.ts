@@ -13,7 +13,7 @@ import type { AdapterCredentialsOverride, ChannelAdapter } from '../adapters/cha
 import { ConversationService } from './conversation.service';
 import type { MessageDirection, MessageStatus, SendMessageResult } from '../types';
 import { isUniqueViolation } from './unique-violation';
-import { maskMessageId } from '../utils/redact';
+import { maskMessageId, redactError } from '../utils/redact';
 import {
   encodeCloudTemplateId,
   parseCloudTemplateId,
@@ -138,7 +138,7 @@ export class MessageService {
     } catch (error) {
       this.logger.warn(
         `Failed to resolve credentials for channelConfigId=${channelConfigId}`,
-        error,
+        redactError(error),
       );
       return undefined;
     }
@@ -361,7 +361,7 @@ export class MessageService {
       } catch (error) {
         this.logger.warn(
           `Post-send auto-assignment failed for conversationId=${conversationId}`,
-          error,
+          redactError(error),
         );
       }
     }
@@ -607,7 +607,7 @@ export class MessageService {
         } catch (error) {
           this.logger.warn(
             `Message ${messageId} resent as ${maskMessageId(newId)}, but updating channelMessageId failed — ` +
-              `status callbacks for ${maskMessageId(newId)} will not reach this message: ${error}`,
+              `status callbacks for ${maskMessageId(newId)} will not reach this message: ${redactError(error)}`,
           );
         }
       } else {

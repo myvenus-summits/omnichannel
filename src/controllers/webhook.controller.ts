@@ -32,7 +32,7 @@ import {
   type ResolvedChannelConfig,
 } from '../interfaces';
 import { answerHubChallenge, signatureFailureReason } from '../providers/whatsapp-cloud/signature';
-import { maskIdentifier, redactDigits } from '../utils/redact';
+import { maskIdentifier, redactError } from '../utils/redact';
 
 /**
  * Meta 웹훅 실패 응답. 예외를 던지지 않고 상태 코드만 정한다 — 던지면 호스트 전역 예외 필터가 받아
@@ -86,7 +86,7 @@ export class WebhookController {
       await this.webhookService.handleTwilioWebhook(payload, resolvedConfig);
       return { success: true };
     } catch (error) {
-      this.logger.error('Failed to process Twilio webhook', error);
+      this.logger.error('Failed to process Twilio webhook', redactError(error));
       return { success: false, error: 'Processing failed' };
     }
   }
@@ -130,7 +130,7 @@ export class WebhookController {
     try {
       await this.webhookService.handleMetaWebhook(payload);
     } catch (error) {
-      this.logger.error('Failed to process Meta webhook', errorText(error));
+      this.logger.error('Failed to process Meta webhook', redactError(error));
       return reject(res, HttpStatus.INTERNAL_SERVER_ERROR, 'Processing failed');
     }
     return 'EVENT_RECEIVED';
@@ -189,7 +189,7 @@ export class WebhookController {
     try {
       await this.webhookService.handleWhatsAppCloudWebhook(payload);
     } catch (error) {
-      this.logger.error('Failed to process WhatsApp Cloud webhook', errorText(error));
+      this.logger.error('Failed to process WhatsApp Cloud webhook', redactError(error));
       return reject(res, HttpStatus.INTERNAL_SERVER_ERROR, 'Processing failed');
     }
     return 'EVENT_RECEIVED';
@@ -208,7 +208,7 @@ export class WebhookController {
       await this.webhookService.handleTwilioWebhook(payload, resolvedConfig);
       return { success: true };
     } catch (error) {
-      this.logger.error('Failed to process Twilio status callback', error);
+      this.logger.error('Failed to process Twilio status callback', redactError(error));
       return { success: false };
     }
   }
@@ -239,7 +239,7 @@ export class WebhookController {
             break;
           }
         } catch (e) {
-          this.logger.warn(`Failed to resolve channel for ${maskIdentifier(id)}: ${e}`);
+          this.logger.warn(`Failed to resolve channel for ${maskIdentifier(id)}: ${redactError(e)}`);
         }
       }
     }
@@ -270,12 +270,4 @@ export class WebhookController {
   private allowsUnsignedTwilioWebhooks(): boolean {
     return this.options?.allowUnsignedTwilioWebhooks === true && process.env['NODE_ENV'] !== 'production';
   }
-}
-
-/**
- * 실패 로그 — stack 째 남기되 번호처럼 보이는 숫자열은 가린다. 호스트 훅(AXRND-501)이 던진 오류가 여기까지
- * 올라오므로, 그 메시지에 고객 번호가 실려 와도 로그에 남기지 않는다.
- */
-function errorText(error: unknown): string {
-  return redactDigits(error instanceof Error ? error.stack ?? error.message : String(error), 4000);
 }

@@ -16,6 +16,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.ArchiveService = exports.ARCHIVED_CONVERSATION_REPOSITORY = void 0;
 const common_1 = require("@nestjs/common");
 const interfaces_1 = require("../interfaces");
+const redact_1 = require("../utils/redact");
 exports.ARCHIVED_CONVERSATION_REPOSITORY = Symbol('ARCHIVED_CONVERSATION_REPOSITORY');
 let ArchiveService = ArchiveService_1 = class ArchiveService {
     storage;
@@ -153,7 +154,7 @@ let ArchiveService = ArchiveService_1 = class ArchiveService {
             }
             catch (error) {
                 const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-                this.logger.error(`Failed to archive conversation ${conversation.id}: ${errorMessage}`);
+                this.logger.error(`Failed to archive conversation ${conversation.id}: ${(0, redact_1.redactDigits)(errorMessage)}`);
                 failed.push({ conversationId: conversation.id, error: errorMessage });
             }
         }

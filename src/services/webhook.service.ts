@@ -641,7 +641,7 @@ export class WebhookService {
       try {
         resolvedCredentials = await this.options.channelCredentialsResolver(channelConfigId);
       } catch (error) {
-        this.logger.warn(`Failed to resolve credentials for channelConfigId ${channelConfigId}: ${error}`);
+        this.logger.warn(`Failed to resolve credentials for channelConfigId ${channelConfigId}: ${errorText(error)}`);
       }
     }
 
@@ -741,7 +741,7 @@ export class WebhookService {
             transformedMetadata = result.metadata ?? null;
           }
         } catch (error) {
-          this.logger.warn(`Media URL transform failed, storing null: ${error}`);
+          this.logger.warn(`Media URL transform failed, storing null: ${errorText(error)}`);
           mediaUrl = null;
         }
       }
@@ -876,7 +876,7 @@ export class WebhookService {
           }
         } catch (error) {
           this.logger.warn(
-            `Failed to resolve Instagram username for ${maskIdentifier(event.contactIdentifier)}: ${error}`,
+            `Failed to resolve Instagram username for ${maskIdentifier(event.contactIdentifier)}: ${errorText(error)}`,
           );
           // Graceful degradation: proceed with numeric ID
         }
@@ -897,7 +897,7 @@ export class WebhookService {
           channel,
         }),
       ).catch((err) => {
-        this.logger.warn(`onNewInboundConversation callback failed: ${err}`);
+        this.logger.warn(`onNewInboundConversation callback failed: ${errorText(err)}`);
       });
     }
 
@@ -950,7 +950,7 @@ export class WebhookService {
         // Cloud API 수신은 채널을 모르면 공급사를 판정할 수 없어 건너뛰게 된다. 200 을 주면 Meta 가 다시
         // 보내지 않아 메시지가 사라지므로, 던져서 500 → 재전송을 탄다. Twilio 경로는 지금처럼 진행한다.
         if (inboundProvider === 'meta_cloud') throw error;
-        this.logger.warn(`Failed to resolve channel config: ${error}`);
+        this.logger.warn(`Failed to resolve channel config: ${errorText(error)}`);
       }
     }
 
@@ -1080,7 +1080,7 @@ export class WebhookService {
         ? { url: result, metadata: {} }
         : { url: result.url, metadata: result.metadata ?? {} };
     } catch (error) {
-      this.logger.warn(`미디어 ${ref.id} 업로드 실패 — URL 없이 저장: ${error}`);
+      this.logger.warn(`미디어 ${ref.id} 업로드 실패 — URL 없이 저장: ${errorText(error)}`);
       return { url: null, metadata: { mediaUploadFailed: true } };
     }
   }
@@ -1119,7 +1119,7 @@ export class WebhookService {
         }
       } catch (error) {
         this.logger.warn(
-          `[Background] Failed to save Instagram profile for ${maskIdentifier(contactIdentifier)}: ${error}`,
+          `[Background] Failed to save Instagram profile for ${maskIdentifier(contactIdentifier)}: ${errorText(error)}`,
         );
       }
     })();
@@ -1184,7 +1184,7 @@ export class WebhookService {
     try {
       message = await this.messageRepository.findByChannelMessageId(messageId);
     } catch (error) {
-      this.logger.warn(`Status lookup failed for ${maskMessageId(messageId)}, updating without order check: ${error}`);
+      this.logger.warn(`Status lookup failed for ${maskMessageId(messageId)}, updating without order check: ${errorText(error)}`);
     }
     if (message && isStatusRegression(message.status, status)) {
       this.logger.log(
@@ -1196,7 +1196,7 @@ export class WebhookService {
     await this.messageService.updateStatus(messageId, status, errorMetadata);
 
     this.logger.log(
-      `Message status updated: ${maskMessageId(messageId)} -> ${status}${errorMetadata ? ` (error: ${errorCode} - ${errorMessage})` : ''}`,
+      `Message status updated: ${maskMessageId(messageId)} -> ${status}${errorMetadata ? ` (error: ${errorCode} - ${redactDigits(errorMessage ?? '')})` : ''}`,
     );
 
     if (message && this.omnichannelGateway) {

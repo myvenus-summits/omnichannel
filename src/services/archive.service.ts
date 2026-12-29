@@ -13,6 +13,7 @@ import type {
   ArchiveResult,
   ArchivedConversationRecord,
 } from '../dto/archive.dto';
+import { redactDigits } from '../utils/redact';
 
 export interface IArchivedConversationRepository {
   create(data: ArchivedConversationRecord): Promise<ArchivedConversationRecord>;
@@ -193,7 +194,7 @@ export class ArchiveService {
         success.push(result);
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-        this.logger.error(`Failed to archive conversation ${conversation.id}: ${errorMessage}`);
+        this.logger.error(`Failed to archive conversation ${conversation.id}: ${redactDigits(errorMessage)}`);
         failed.push({ conversationId: conversation.id, error: errorMessage });
       }
     }

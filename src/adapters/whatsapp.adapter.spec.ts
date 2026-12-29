@@ -266,10 +266,37 @@ describe('WhatsAppAdapter', () => {
       });
 
       expect(result).toMatchObject({ success: false, errorCode: 63018 });
-      const logged = JSON.stringify(errorSpy.mock.calls.map((c) => c[0]));
+      const logged = errorSpy.mock.calls.map((c) => c.map(String).join(' ')).join('\n');
       expect(logged).toContain('variableKeys=name,date');
       expect(logged).not.toContain('Budi Santoso');
       errorSpy.mockRestore();
+    });
+  });
+
+  describe('실패 로그에 수신 번호를 남기지 않는다 (MD-772)', () => {
+    const TO = '+12025550142';
+    // Twilio 오류 문구에는 수신 번호가 실려 온다.
+    const twilioError = () => Object.assign(new Error(`The 'To' number whatsapp:${TO} is not a valid phone number.`), { code: 21211 });
+    let spies: jest.SpyInstance[];
+    const logged = () => spies.flatMap((s) => s.mock.calls.map((c) => c.map(String).join(' '))).join('\n');
+
+    beforeEach(() => {
+      spies = (['log', 'warn', 'error'] as const).map((l) => jest.spyOn(Logger.prototype, l).mockImplementation(() => undefined));
+    });
+    afterEach(() => spies.forEach((s) => s.mockRestore()));
+
+    it.each<[string, string, () => Promise<unknown>]>([
+      ['Messaging API 발송', 'via Messaging API', () => (mockCreate.mockRejectedValueOnce(twilioError()), adapter.sendMessage(TO, { type: 'text', text: 'hi' }))],
+      ['템플릿 발송', 'template message', () => (mockCreate.mockRejectedValueOnce(twilioError()), adapter.sendTemplateMessage(TO, 'HX1', {}))],
+      ['Conversations 조회', 'fetch messages from Twilio', () => (mockList.mockRejectedValueOnce(twilioError()), adapter.fetchMessages('CH123'))],
+    ])('%s 실패', async (_name, marker, run) => {
+      const result = await run();
+
+      expect(logged()).toContain(marker);
+      expect(logged()).toContain("The 'To' number whatsapp:+*******0142");
+      expect(logged()).not.toContain('12025550142');
+      // 호스트로 돌려주는 오류는 그대로다.
+      if (!Array.isArray(result)) expect((result as { error: string }).error).toContain(`whatsapp:${TO}`);
     });
   });
 

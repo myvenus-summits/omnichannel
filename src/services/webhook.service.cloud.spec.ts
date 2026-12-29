@@ -822,6 +822,17 @@ describe('WebhookService — WhatsApp Cloud API (AXRND-188)', () => {
       expectTailOnly('Message status updated', 'Broadcast message status', 'Skip out-of-order', 'Status lookup failed');
     });
 
+    it('실패 상태 — 공급사 오류 문구의 번호는 가리고 코드는 남긴다. 저장 · 소켓에는 문구 그대로', async () => {
+      messageRepository.findByChannelMessageId.mockResolvedValue(messageOf({ channelMessageId: WAMID, status: 'sent' }));
+      const errors = [{ code: 131026, title: `Undeliverable to +${CUSTOMER}` }];
+      await service.handleWhatsAppCloudWebhook(cloudPayload({ statuses: [{ id: WAMID, status: 'failed', recipient_id: CUSTOMER, errors }] }));
+
+      expect(messageService.updateStatus).toHaveBeenCalledWith(WAMID, 'failed', { errorCode: 131026, errorMessage: `Undeliverable to +${CUSTOMER}` });
+      expectTailOnly('Message status updated');
+      expect(lines().join('\n')).toContain('(error: 131026 - Undeliverable to +*******0142)');
+      expect(lines().join('\n')).not.toContain(CUSTOMER);
+    });
+
     it('반응 대상을 못 찾음', async () => {
       conversationRepository.findByChannelConversationId.mockResolvedValue(conversation);
       await service.handleWhatsAppCloudWebhook(

@@ -32,7 +32,7 @@ import {
   type DownloadedMedia,
   type WhatsAppCloudTemplate,
 } from '../providers/whatsapp-cloud';
-import { maskMessageId } from '../utils/redact';
+import { maskMessageId, redactDigits } from '../utils/redact';
 
 /**
  * WhatsApp Cloud API(Meta 직결) 어댑터 — AXRND-188.
@@ -240,7 +240,7 @@ export class WhatsAppCloudAdapter implements ChannelAdapter {
 
     if (!response.ok) {
       const error = formatGraphError(response.error);
-      this.logger.error(`Cloud API ${label} 발송 실패: ${error}`);
+      this.logger.error(`Cloud API ${label} 발송 실패: ${redactDigits(error, 1000)}`);
       return {
         success: false,
         error,

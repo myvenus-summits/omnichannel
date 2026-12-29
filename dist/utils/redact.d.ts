@@ -18,12 +18,20 @@ export declare function maskIdentifier(value: string | null | undefined): string
  */
 export declare function maskMessageId(id: string | number | null | undefined): string;
 /**
- * 로그에 실을 남의 문자열(호스트 훅이 던진 오류 메시지 등)에서 번호처럼 보이는 숫자열(6자리 이상)을 끝 4자리만
+ * 로그에 실을 남의 문자열(호스트 훅이 던진 오류 메시지 등)에서 번호처럼 보이는 숫자열(8자리 이상)을 끝 4자리만
  * 남기고 가린다 — 호스트 오류 메시지에 고객 번호가 실려 와도 패키지 로그에는 남기지 않는다. 기본 300자에서 자른다.
+ * 국가번호가 붙은 번호는 8자리 이상이고, 공급사 오류 코드는 7자리까지라(Meta `131047` · `error_subcode` `2534022`) 남는다.
  *
  * - `write failed for whatsapp:+12025550142` → `write failed for whatsapp:+*******0142`
  */
 export declare function redactDigits(text: string, maxLength?: number): string;
+/**
+ * 로그에 실을 실패 원인 — Error 는 stack, 공급사가 준 오류 객체는 펼쳐서 남기되 번호는 가린다. 공급사 오류
+ * 문구에는 수신 번호가 실려 온다(Twilio `The 'To' number whatsapp:+… is not a valid phone number`).
+ *
+ * `logger.error(문구, error)` 처럼 오류를 그대로 넘기면 Nest 가 메시지를 전부 찍는다 — 이 함수를 거친다.
+ */
+export declare function redactError(error: unknown): string;
 /**
  * 고객이 정한 파일명 → 호스트에 넘길 값. 경로 구분자 · 제어문자를 빼고 이름만, 200자까지.
  * 호스트가 저장소 키를 이 값으로 만들어도 경로를 벗어나지 않게 한다.

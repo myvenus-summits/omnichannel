@@ -10,6 +10,8 @@ All notable changes to this project will be documented in this file.
   - `OmnichannelGateway` 가 소켓 payload 를 통째로 적던 로그 4곳(새 메시지 · 대화 갱신 · 리액션 · 메시지 상태)은 이벤트 이름과 대화 · 메시지 id, 상태 · 오류 코드만 남긴다.
   - Cloud API 메시지 id(`wamid.…`)는 base64 안에 고객 번호를 담고 있다. 패키지 로그에는 끝 12자리만 남긴다(`wamid.…NEU1RjZBNwA=`). Twilio SID · Instagram mid 는 그대로 남긴다.
   - `InstagramAdapter` 의 프로필 조회 · 광고 유입 · 수신 동의 로그 6곳은 Instagram 사용자 id 를 끝 4자리만 남기고, 사용자 이름은 남기지 않는다.
+  - 공급사 · 호스트 오류를 그대로 넘기던 로그(발송 · 조회 · 웹훅 처리 실패, 실패 상태의 오류 문구)는 번호를 가린 문자열로 남긴다. Twilio 오류 문구에는 수신 번호가 실려 온다.
+  - 숫자열을 가리는 기준을 6자리에서 8자리로 올렸다. Meta 오류 코드(`131047`) · `error_subcode` 가 로그에 그대로 남는다.
 
 ### 소비처가 알아야 할 것
 
