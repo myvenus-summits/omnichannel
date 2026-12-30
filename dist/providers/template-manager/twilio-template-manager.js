@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.TwilioTemplateManager = void 0;
+exports.TwilioTemplateManager = exports.TWILIO_CONTENT_PAGE_SIZE = void 0;
 exports.twilioText = twilioText;
 exports.extractTwilioBody = extractTwilioBody;
 exports.parseTwilioApproval = parseTwilioApproval;
@@ -12,6 +12,12 @@ const twilio_1 = __importDefault(require("twilio"));
 const create_input_1 = require("./create-input");
 const meta_template_name_1 = require("./meta-template-name");
 const types_1 = require("./types");
+/**
+ * 목록 한 쪽의 크기. 주지 않으면 Twilio 가 50개씩 나눠 주는데, 쪽 경계에서 어떤 행은 두 번 오고 그만큼 다른 행이
+ * 빠진다 — 총 건수는 맞아 보인다(MV-1028, 12-30 운영 실측: 147개 중 5개 누락). 최신순 정렬을 줘도 가끔 빠진다.
+ * 한 쪽에 다 담기면 생기지 않는다. Twilio 상한은 1000.
+ */
+exports.TWILIO_CONTENT_PAGE_SIZE = 500;
 /** Twilio 심사 상태 → 패키지 어휘. Twilio 문서의 값: unsubmitted · received · pending · approved · rejected · paused · disabled. */
 const TWILIO_STATUS = {
     unsubmitted: 'unsubmitted',
@@ -120,6 +126,10 @@ function toTemplate(content, review) {
         raw: types,
     };
 }
+/** 상한이 있으면 SDK 가 그 값을 쪽 크기로도 쓴다. 없으면 쪽 크기를 직접 준다. */
+function pageOf(limit) {
+    return limit ? { limit } : { pageSize: exports.TWILIO_CONTENT_PAGE_SIZE };
+}
 class TwilioTemplateManager {
     provider = 'twilio';
     client;
@@ -129,17 +139,16 @@ class TwilioTemplateManager {
     async list(options = {}) {
         try {
             if (options.approvedOnly) {
-                const params = { channelEligibility: ['whatsapp:approved'] };
-                if (options.limit)
-                    params.limit = options.limit;
+                const params = {
+                    channelEligibility: ['whatsapp:approved'],
+                    ...pageOf(options.limit),
+                };
                 if (options.search)
                     params.contentName = options.search;
                 const contents = await this.client.content.v2.contents.list(params);
                 return contents.map((content) => toTemplate(content, { status: 'approved', providerStatus: 'approved' }));
             }
-            const params = {};
-            if (options.limit)
-                params.limit = options.limit;
+            const params = pageOf(options.limit);
             if (options.search)
                 params.contentName = options.search;
             const rows = await this.listNewestFirst(params);

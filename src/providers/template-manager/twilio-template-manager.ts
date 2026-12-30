@@ -25,6 +25,13 @@ import {
 
 export type TwilioClient = ReturnType<typeof Twilio>;
 
+/**
+ * 목록 한 쪽의 크기. 주지 않으면 Twilio 가 50개씩 나눠 주는데, 쪽 경계에서 어떤 행은 두 번 오고 그만큼 다른 행이
+ * 빠진다 — 총 건수는 맞아 보인다(MV-1028, 12-30 운영 실측: 147개 중 5개 누락). 최신순 정렬을 줘도 가끔 빠진다.
+ * 한 쪽에 다 담기면 생기지 않는다. Twilio 상한은 1000.
+ */
+export const TWILIO_CONTENT_PAGE_SIZE = 500;
+
 /** Twilio 심사 상태 → 패키지 어휘. Twilio 문서의 값: unsubmitted · received · pending · approved · rejected · paused · disabled. */
 const TWILIO_STATUS: Record<string, ApprovalStatus> = {
   unsubmitted: 'unsubmitted',
@@ -155,6 +162,11 @@ function toTemplate(content: TwilioContentLike, review: TemplateReview): Managed
   };
 }
 
+/** 상한이 있으면 SDK 가 그 값을 쪽 크기로도 쓴다. 없으면 쪽 크기를 직접 준다. */
+function pageOf(limit: number | undefined): { limit: number } | { pageSize: number } {
+  return limit ? { limit } : { pageSize: TWILIO_CONTENT_PAGE_SIZE };
+}
+
 export class TwilioTemplateManager implements TemplateManager {
   readonly provider = 'twilio' as const;
   private readonly client: TwilioClient;
@@ -166,8 +178,10 @@ export class TwilioTemplateManager implements TemplateManager {
   async list(options: ListTemplatesOptions = {}): Promise<ManagedTemplate[]> {
     try {
       if (options.approvedOnly) {
-        const params: Record<string, unknown> = { channelEligibility: ['whatsapp:approved'] };
-        if (options.limit) params.limit = options.limit;
+        const params: Record<string, unknown> = {
+          channelEligibility: ['whatsapp:approved'],
+          ...pageOf(options.limit),
+        };
         if (options.search) params.contentName = options.search;
         const contents = await this.client.content.v2.contents.list(params);
         return contents.map((content) =>
@@ -175,8 +189,7 @@ export class TwilioTemplateManager implements TemplateManager {
         );
       }
 
-      const params: ContentAndApprovalsListInstanceOptions = {};
-      if (options.limit) params.limit = options.limit;
+      const params: ContentAndApprovalsListInstanceOptions = pageOf(options.limit);
       if (options.search) params.contentName = options.search;
       const rows = await this.listNewestFirst(params);
       return rows.map((row) => {

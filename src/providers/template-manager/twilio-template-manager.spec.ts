@@ -75,6 +75,23 @@ describe('TwilioTemplateManager — 전체 목록 (MW-269)', () => {
     });
   });
 
+  it('상한이 없으면 쪽 크기 500 으로 받는다 — 50개씩 나뉘면 쪽 경계에서 행이 빠진다 (MV-1028)', async () => {
+    const { client, manager } = mockClient();
+    client.content.v2.contentAndApprovals.list.mockResolvedValue([]);
+    await manager.list();
+    expect(client.content.v2.contentAndApprovals.list).toHaveBeenCalledWith({ pageSize: 500, sortByDate: 'DESC' });
+  });
+
+  it('승인 목록도 상한이 있으면 상한만 넘긴다 (MV-1028)', async () => {
+    const { client, manager } = mockClient();
+    client.content.v2.contents.list.mockResolvedValue([]);
+    await manager.list({ approvedOnly: true, limit: 200 });
+    expect(client.content.v2.contents.list).toHaveBeenCalledWith({
+      channelEligibility: ['whatsapp:approved'],
+      limit: 200,
+    });
+  });
+
   it('정렬 값이 거부되면(400) 정렬 없이 한 번 더 받는다', async () => {
     const { client, manager } = mockClient();
     client.content.v2.contentAndApprovals.list
@@ -82,7 +99,7 @@ describe('TwilioTemplateManager — 전체 목록 (MW-269)', () => {
       .mockResolvedValueOnce([{ sid: SID, friendlyName: 'a' }]);
     const list = await manager.list();
     expect(list).toHaveLength(1);
-    expect(client.content.v2.contentAndApprovals.list).toHaveBeenLastCalledWith({});
+    expect(client.content.v2.contentAndApprovals.list).toHaveBeenLastCalledWith({ pageSize: 500 });
   });
 
   it('400 이 아닌 실패는 다시 부르지 않고 TemplateProviderError 로 올린다', async () => {
@@ -118,6 +135,7 @@ describe('TwilioTemplateManager — 전체 목록 (MW-269)', () => {
     expect(client.content.v2.contents.list).toHaveBeenCalledWith({
       channelEligibility: ['whatsapp:approved'],
       contentName: 'pro',
+      pageSize: 500,
     });
     expect(template).toMatchObject({
       body: 'Halo {{1}}',

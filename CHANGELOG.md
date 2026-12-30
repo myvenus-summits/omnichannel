@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.22.4] - 2026-12-30
+
+### Fixed
+
+- Twilio 템플릿 목록이 일부를 빠뜨리고 그만큼 다른 템플릿을 두 번 돌려주던 것. (MV-1028)
+  - 쪽 크기를 주지 않아 Twilio 가 50개씩 나눠 줬고, 쪽 경계에서 행이 겹치거나 빠졌다. 총 건수는 맞아 보인다(12-30 운영 실측: 164개 중 1~15개, 118개 중 1~2개).
+  - `TwilioContentClient.listAll` 과 상한 없이 부른 `TwilioTemplateManager.list` 가 500개씩 받는다. 같은 계정에서 누락 0.
+
+### 소비처가 알아야 할 것
+
+- 바꿀 코드는 없다. `limit` 을 주는 호출은 예전과 같다 — SDK 가 그 값을 쪽 크기로도 쓴다.
+- 템플릿이 500개를 넘는 계정은 다시 나뉜다(지금 가장 많은 계정이 164개).
+
 ## [1.22.3] - 2026-12-30
 
 ### Fixed
