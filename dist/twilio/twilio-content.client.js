@@ -60,7 +60,9 @@ let TwilioContentClient = TwilioContentClient_1 = class TwilioContentClient {
     }
     async listAll(config, search) {
         const client = this.getClient(config);
-        const results = await client.content.v2.contentAndApprovals.list();
+        const results = await client.content.v2.contentAndApprovals.list({
+            pageSize: twilio_template_manager_1.TWILIO_CONTENT_PAGE_SIZE,
+        });
         const templates = results.map((r) => {
             const approval = r.approvalRequests?.whatsapp ?? r.approvalRequests;
             return {

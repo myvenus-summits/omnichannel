@@ -49,3 +49,18 @@ describe('TwilioContentClient — 이름 없는 콘텐츠 (MW-182 를 MV 경로�
     expect(item.name).toBe('promo');
   });
 });
+
+describe('TwilioContentClient — 전체 목록의 쪽 크기 (MV-1028)', () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it('listAll 은 쪽 크기 500 으로 받는다 — 주지 않으면 50개씩 나뉘고 쪽 경계에서 행이 빠진다', async () => {
+    contentAndApprovalsList.mockResolvedValue([]);
+    await expect(new TwilioContentClient().listAll(config)).resolves.toEqual([]);
+    expect(contentAndApprovalsList).toHaveBeenCalledWith({ pageSize: 500 });
+  });
+
+  it('조회가 실패하면 빈 목록으로 삼키지 않고 그대로 올린다', async () => {
+    contentAndApprovalsList.mockRejectedValue(new Error('Twilio 503'));
+    await expect(new TwilioContentClient().listAll(config)).rejects.toThrow('Twilio 503');
+  });
+});

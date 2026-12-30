@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import Twilio from 'twilio';
 import type { TwilioConfig } from '../interfaces/omnichannel-options.interface';
 import type { ApprovalStatus } from '../interfaces/master-template.interface';
-import { twilioText } from '../providers/template-manager/twilio-template-manager';
+import { TWILIO_CONTENT_PAGE_SIZE, twilioText } from '../providers/template-manager/twilio-template-manager';
 
 export interface TwilioContentItem {
   sid: string;
@@ -87,7 +87,9 @@ export class TwilioContentClient {
     search?: string,
   ): Promise<TwilioContentItem[]> {
     const client = this.getClient(config);
-    const results = await (client.content.v2 as any).contentAndApprovals.list();
+    const results = await (client.content.v2 as any).contentAndApprovals.list({
+      pageSize: TWILIO_CONTENT_PAGE_SIZE,
+    });
 
     const templates: TwilioContentItem[] = results.map((r: any) => {
       const approval = r.approvalRequests?.whatsapp ?? r.approvalRequests;

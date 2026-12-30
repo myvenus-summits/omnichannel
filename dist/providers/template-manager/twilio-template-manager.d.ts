@@ -7,6 +7,12 @@ import { type CreateTemplateInput, type CreateTemplateResult, type ListTemplates
  * 심사 자동 제출(MW-203). 어느 병원 계정을 쓸지(글로벌 폴백 여부)는 호스트가 정해 넘긴다.
  */
 export type TwilioClient = ReturnType<typeof Twilio>;
+/**
+ * 목록 한 쪽의 크기. 주지 않으면 Twilio 가 50개씩 나눠 주는데, 쪽 경계에서 어떤 행은 두 번 오고 그만큼 다른 행이
+ * 빠진다 — 총 건수는 맞아 보인다(MV-1028, 12-30 운영 실측: 147개 중 5개 누락). 최신순 정렬을 줘도 가끔 빠진다.
+ * 한 쪽에 다 담기면 생기지 않는다. Twilio 상한은 1000.
+ */
+export declare const TWILIO_CONTENT_PAGE_SIZE = 500;
 /** 외부 응답 필드를 문자열로 좁힌다 — 비문자열은 빈 문자열(MW-182: 이름 없는 콘텐츠가 null 로 온다). */
 export declare function twilioText(value: unknown): string;
 /** Content `types` 에서 본문을 꺼낸다. `twilio/text` · `twilio/media` · 카드 어느 것이든 첫 `body`. */
