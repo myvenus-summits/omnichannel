@@ -594,6 +594,54 @@ describe('InstagramAdapter', () => {
       warnSpy.mockRestore();
     });
 
+    describe('채널 토큰의 만료일 (MW-401)', () => {
+      const USER = '17841400000004321';
+      const NOW = new Date('2026-12-30T00:00:00Z').getTime();
+      const channel = (accessToken: string, accessTokenExpiresAt?: Date | null) => ({
+        meta: { appId: '', appSecret: '', webhookVerifyToken: '', accessToken, accessTokenExpiresAt },
+      });
+      const usedTokens = () => mockFetch.mock.calls.map((c) => c[1].headers.Authorization);
+
+      beforeEach(() => {
+        jest.spyOn(Date, 'now').mockReturnValue(NOW);
+        mockFetch.mockResolvedValue({ ok: true, json: async () => ({ id: USER, username: 'qa' }) });
+      });
+      afterEach(() => {
+        jest.restoreAllMocks();
+        mockFetch.mockReset();
+      });
+
+      it.each([
+        ['한참 지남', new Date(NOW - 85 * 86_400_000)],
+        ['바로 지금', new Date(NOW)],
+      ])('만료됐으면(%s) Meta 를 부르지 않고 null', async (_label, expiresAt) => {
+        await expect(adapter.fetchUserProfile(USER, channel('channel-token', expiresAt))).resolves.toBeNull();
+        expect(mockFetch).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['1ms 남음', new Date(NOW + 1)],
+        ['null', null],
+        ['없음', undefined],
+      ])('만료 전이거나 모르면(%s) 그 채널 토큰으로 조회한다', async (_label, expiresAt) => {
+        await expect(adapter.fetchUserProfile(USER, channel('channel-token', expiresAt))).resolves.toMatchObject({ username: 'qa' });
+        expect(usedTokens()).toEqual(['Bearer channel-token']);
+      });
+
+      it('채널 토큰이 비어 기본 토큰을 쓰면 채널의 만료일은 보지 않는다', async () => {
+        await expect(adapter.fetchUserProfile(USER, channel('', new Date(NOW - 1)))).resolves.toMatchObject({ username: 'qa' });
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect(usedTokens()).not.toContain('Bearer ');
+      });
+
+      it('발송은 만료일과 무관하게 부른다 — 실패가 직원에게 보여야 한다', async () => {
+        mockFetch.mockResolvedValue({ ok: false, status: 401, text: async () => 'Session has expired', json: async () => ({ error: { message: 'Session has expired' } }) });
+        const sent = await adapter.sendMessage(USER, { type: 'text', text: 'hai' }, channel('channel-token', new Date(NOW - 1)));
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect(sent.success).toBe(false);
+      });
+    });
+
     describe('로그에 고객 id · 사용자 이름을 남기지 않는다 (MD-772)', () => {
       const USER = '17841400000004321';
       const MASKED = '*************4321';

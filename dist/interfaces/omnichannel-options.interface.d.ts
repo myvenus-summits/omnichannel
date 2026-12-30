@@ -30,6 +30,13 @@ export interface MetaConfig {
     appId: string;
     appSecret: string;
     accessToken: string;
+    /**
+     * `accessToken` 의 만료 시각. 지났으면 Instagram 이름 조회(`fetchUserProfile`)를 부르지 않는다 —
+     * 401 이 정해진 호출이고, 메시지 수신 처리가 그 응답을 기다린다. 없거나 null 이면 만료로 보지 않는다.
+     * 발송에는 쓰지 않는다(실패가 그대로 직원에게 보여야 한다).
+     * @since 1.22.3
+     */
+    accessTokenExpiresAt?: Date | null;
     webhookVerifyToken: string;
     /**
      * Facebook Page ID (used for Instagram messaging endpoint)
