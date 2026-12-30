@@ -238,6 +238,9 @@ export class WhatsAppCloudAdapter implements ChannelAdapter {
       { method: 'POST', accessToken: config.accessToken, body: payload },
     );
 
+    if (response.retriedAfter !== undefined) {
+      this.logger.warn(`Cloud API ${label} 연결 실패로 다시 시도함: ${redactDigits(response.retriedAfter, 1000)}`);
+    }
     if (!response.ok) {
       const error = formatGraphError(response.error);
       this.logger.error(`Cloud API ${label} 발송 실패: ${redactDigits(error, 1000)}`);
