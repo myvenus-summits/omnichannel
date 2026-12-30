@@ -583,6 +583,70 @@ describe('WebhookService', () => {
     });
   });
 
+  describe('만료된 채널로 받은 Instagram 메시지 (MW-401) — 실제 어댑터', () => {
+    const realFetch = global.fetch;
+    const mockFetch = jest.fn();
+    const FROM = '99000000000001';
+
+    const receive = async (expiresAt: Date | null) => {
+      const conversation = {
+        id: 7, channel: 'instagram', channelConversationId: FROM, contactIdentifier: FROM, contactName: null,
+        status: 'open', tags: [], assignedUserId: null, unreadCount: 0, lastMessageAt: null, lastMessagePreview: null,
+        metadata: null, createdAt: new Date(), updatedAt: new Date(),
+      } as IConversation;
+      mockConversationRepository.findByChannelConversationId.mockResolvedValue(null);
+      mockConversationRepository.create.mockResolvedValue(conversation);
+      mockConversationRepository.update.mockImplementation(async (_id, data) => ({ ...conversation, ...data }) as IConversation);
+      mockMessageRepository.findByChannelMessageId.mockResolvedValue(null);
+      mockMessageRepository.create.mockResolvedValue({ id: 70, conversationId: 7, direction: 'inbound' } as IMessage);
+      const svc = new WebhookService(
+        {
+          ...mockOptions,
+          webhookChannelResolver: async () => ({ channelConfigId: 30, clinicId: 12 }),
+          channelCredentialsResolver: async () => ({
+            meta: { appId: '', appSecret: '', webhookVerifyToken: '', accessToken: 'channel-token', accessTokenExpiresAt: expiresAt },
+          }),
+        },
+        mockConversationRepository,
+        mockMessageRepository,
+        undefined,
+        mockWhatsAppAdapter as unknown as WhatsAppAdapter,
+        new InstagramAdapter(mockOptions),
+        mockGateway as unknown as OmnichannelGateway,
+        mockConversationService as unknown as ConversationService,
+        mockMessageService as unknown as MessageService,
+      );
+      await svc.handleMetaWebhook({
+        object: 'instagram',
+        entry: [{ id: '17841000000001', messaging: [{ sender: { id: FROM }, recipient: { id: '17841000000001' }, timestamp: 1_767_000_000_000, message: { mid: 'm_qa', text: 'hai' } }] }],
+      });
+    };
+
+    beforeEach(() => {
+      mockFetch.mockReset().mockResolvedValue({ ok: true, json: async () => ({ id: FROM, username: 'qa' }) });
+      global.fetch = mockFetch as unknown as typeof fetch;
+    });
+    afterEach(() => {
+      global.fetch = realFetch;
+    });
+
+    it('이름은 묻지 않고, 메시지 저장과 실시간 알림은 그대로 한다', async () => {
+      await receive(new Date(Date.now() - 1000));
+
+      expect(mockFetch).not.toHaveBeenCalled();
+      expect(mockMessageRepository.create).toHaveBeenCalledTimes(1);
+      expect(mockGateway.emitNewMessage).toHaveBeenCalledTimes(1);
+      expect(mockGateway.emitConversationUpdate).toHaveBeenCalledWith(expect.objectContaining({ contactName: null }));
+    });
+
+    it('양성 대조 — 만료 전이면 이름을 채워 알린다', async () => {
+      await receive(new Date(Date.now() + 60_000));
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockGateway.emitConversationUpdate).toHaveBeenCalledWith(expect.objectContaining({ contactName: '@qa' }));
+    });
+  });
+
   describe('handleInstagramWebhook', () => {
     it('should process Instagram webhook directly', async () => {
       const mockEvent = {

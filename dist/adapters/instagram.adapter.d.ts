@@ -75,6 +75,11 @@ export declare class InstagramAdapter implements ChannelAdapter {
         profile_picture_url?: string;
     } | null>;
     /**
+     * 채널 토큰이 만료됐나 (MW-401). 채널 토큰이 비어 기본 토큰으로 부르는 경우는 만료일이 그 토큰의 것이
+     * 아니므로 보지 않는다.
+     */
+    private isOverrideTokenExpired;
+    /**
      * 직접 IGSID 프로필 조회 (graph.instagram.com)
      */
     private directProfileLookup;

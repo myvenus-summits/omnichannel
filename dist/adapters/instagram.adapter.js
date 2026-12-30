@@ -291,6 +291,10 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
             this.logger.warn('Instagram access token not configured');
             return null;
         }
+        if (this.isOverrideTokenExpired(credentials)) {
+            this.logger.debug(`Skipping profile lookup for ${(0, redact_1.maskIdentifier)(userId)}: access token expired`);
+            return null;
+        }
         // 1차: 직접 IGSID 프로필 조회
         const profile = await this.directProfileLookup(userId, accessToken);
         if (profile)
@@ -303,6 +307,14 @@ let InstagramAdapter = InstagramAdapter_1 = class InstagramAdapter {
         }
         this.logger.warn(`Could not fetch profile for ${(0, redact_1.maskIdentifier)(userId)} via any method`);
         return null;
+    }
+    /**
+     * 채널 토큰이 만료됐나 (MW-401). 채널 토큰이 비어 기본 토큰으로 부르는 경우는 만료일이 그 토큰의 것이
+     * 아니므로 보지 않는다.
+     */
+    isOverrideTokenExpired(credentials) {
+        const expiresAt = credentials?.meta?.accessToken ? credentials.meta.accessTokenExpiresAt : null;
+        return !!expiresAt && expiresAt.getTime() <= Date.now();
     }
     /**
      * 직접 IGSID 프로필 조회 (graph.instagram.com)

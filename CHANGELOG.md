@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.22.3] - 2026-12-30
+
+### Fixed
+
+- 채널 토큰이 만료됐으면 Instagram 이름 조회(`fetchUserProfile`)를 부르지 않는다. (MW-401)
+  - 꺼 둔 채널은 토큰을 갱신하지 않아 만료된 채로 남는데, 메시지는 계속 들어온다. 받을 때마다 401 이 정해진 조회를 두 번 하고 그 응답을 기다린 뒤에야 실시간 알림을 보냈다(12-30 MW 운영 24시간 52건).
+  - 메시지 저장 · 실시간 알림 · 훅은 그대로다. 이름만 비어 있고, 토큰을 다시 넣으면 다음 메시지부터 채운다.
+
+### 소비처가 알아야 할 것
+
+- `channelCredentialsResolver` 가 `meta.accessTokenExpiresAt`(Date)을 돌려줄 때만 켜진다. 주지 않거나 null 이면 예전과 같다.
+- 발송에는 쓰지 않는다. 만료된 토큰으로 보내면 예전처럼 Meta 오류가 그대로 돌아온다.
+
 ## [1.22.2] - 2026-12-30
 
 ### Fixed
