@@ -110,6 +110,21 @@ describe('WhatsAppCloudAdapter', () => {
       });
     });
 
+    it('연결 실패 뒤 다시 보내 성공하면 성공으로 돌려주고 경고를 남긴다 (AXRND-509)', async () => {
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      const refused = Object.assign(new Error('connect'), { code: 'ECONNREFUSED', syscall: 'connect' });
+      fetchSpy
+        .mockRejectedValueOnce(Object.assign(new TypeError('fetch failed'), { cause: refused }))
+        .mockResolvedValueOnce(okSend('wamid.HBg2'));
+      const adapter = new WhatsAppCloudAdapter(moduleOptions);
+      await expect(adapter.sendMessage('1', { type: 'text', text: 'x' }, channel)).resolves.toEqual({
+        success: true,
+        channelMessageId: 'wamid.HBg2',
+      });
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('fetch failed (ECONNREFUSED)'));
+      expect(errorSpy).not.toHaveBeenCalled();
+    });
+
     it('응답에 메시지 id 가 없으면 실패로', async () => {
       fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ messages: [] }), { status: 200 }));
       const adapter = new WhatsAppCloudAdapter(moduleOptions);

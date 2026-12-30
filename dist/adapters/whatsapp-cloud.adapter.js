@@ -145,6 +145,9 @@ let WhatsAppCloudAdapter = WhatsAppCloudAdapter_1 = class WhatsAppCloudAdapter {
             return { success: false, error: 'WhatsApp Cloud API accessToken 또는 phoneNumberId 가 설정되지 않았다' };
         }
         const response = await (0, whatsapp_cloud_1.callGraph)(`${(0, whatsapp_cloud_1.graphRoot)(config.graphApiVersion)}/${encodeURIComponent(config.phoneNumberId)}/${route}`, { method: 'POST', accessToken: config.accessToken, body: payload });
+        if (response.retriedAfter !== undefined) {
+            this.logger.warn(`Cloud API ${label} 연결 실패로 다시 시도함: ${(0, redact_1.redactDigits)(response.retriedAfter, 1000)}`);
+        }
         if (!response.ok) {
             const error = (0, whatsapp_cloud_1.formatGraphError)(response.error);
             this.logger.error(`Cloud API ${label} 발송 실패: ${(0, redact_1.redactDigits)(error, 1000)}`);

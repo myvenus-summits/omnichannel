@@ -8,6 +8,13 @@
 export declare const DEFAULT_GRAPH_API_VERSION = "v27.0";
 /** 호출 하나의 상한. Meta 는 발송 응답을 보통 1초 안에 준다. 10초면 장애로 본다. */
 export declare const GRAPH_TIMEOUT_MS = 10000;
+/** 연결이 맺어지지 않은 호출을 다시 시도하기 전에 쉬는 시간. */
+export declare const GRAPH_CONNECT_RETRY_DELAY_MS = 300;
+/**
+ * 첫 시도가 이보다 늦게 실패했으면 다시 시도하지 않는다. 남은 시간이 모자라면 두 번째 요청을 Meta 가 받은 뒤
+ * 응답 전에 상한이 끝나 '보냈는데 실패'로 남고, 호스트가 다시 보내면 중복 발송이 된다.
+ */
+export declare const GRAPH_CONNECT_RETRY_WINDOW_MS: number;
 export declare function graphRoot(version?: string): string;
 /** Graph 오류 응답의 `error` 객체 중 우리가 읽는 부분. */
 export interface GraphError {
@@ -28,10 +35,15 @@ export interface GraphResponse<T> {
     httpStatus: number;
     body: T | null;
     error: GraphError | null;
+    /** 연결이 맺어지지 않아 한 번 다시 시도했으면 첫 시도의 오류. */
+    retriedAfter?: string;
 }
 /**
  * Graph 를 부르고 JSON 을 읽는다. 네트워크 실패 · 시간 초과도 던지지 않고 `ok: false` 로 돌려준다 —
  * 발송 실패는 예외가 아니라 결과다(호출부가 `SendMessageResult` 로 접는다).
+ *
+ * 연결이 맺어지지 않은 실패만 한 번 다시 시도한다(`isConnectFailure` · `GRAPH_CONNECT_RETRY_WINDOW_MS`). 두 시도가
+ * `GRAPH_TIMEOUT_MS` 하나를 나눠 쓴다.
  */
 export declare function callGraph<T>(url: string, init: {
     method?: 'GET' | 'POST' | 'DELETE';

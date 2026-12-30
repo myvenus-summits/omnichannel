@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.22.2] - 2026-12-30
+
+### Fixed
+
+- Cloud API 호출이 연결 단계에서 실패하면 한 번 다시 시도한다. (AXRND-509)
+  - 12-30 MD 대량 발송에서 471명 중 10명이 `fetch failed` 로 끝났다. 요청이 나가기 전에 끊긴 것이라 Meta 에는 기록이 없었다.
+  - 다시 시도하는 것은 연결이 맺어지지 않은 오류뿐이다(`connect` · `getaddrinfo` 실패). 요청이 나간 뒤 끊긴 오류와 시간 초과는 Meta 가 받았을 수 있어 예전처럼 바로 실패로 돌려준다 — 중복 발송이 생기지 않는다.
+  - 300ms 쉬고 한 번만 다시 보낸다. 두 시도가 호출 상한 10초를 나눠 쓰므로, 첫 시도가 5초를 넘겨 실패했으면 다시 보내지 않는다.
+- 네트워크 오류 문구에 원인 코드를 붙인다 — `fetch failed` → `fetch failed (ETIMEDOUT, ENETUNREACH)`.
+
+### 소비처가 알아야 할 것
+
+- `SendMessageResult.error` 의 네트워크 오류 문구가 길어진다. `fetch failed` 와 정확히 같은지 비교하던 코드는 앞부분만 본다.
+- 발송을 다시 시도하면 `WhatsAppCloudAdapter` 가 경고 로그를 한 줄 남긴다(`연결 실패로 다시 시도함`). 성공해도 남으므로 이 줄로 발송의 연결 실패 빈도를 센다. 템플릿 · 미디어 조회의 재시도는 로그 없이 `retriedAfter` 로만 돌려준다.
+- 재시도가 제때 되려면 주소별 연결 대기(`net.setDefaultAutoSelectFamilyAttemptTimeout`)를 늘린 호스트는 5초보다 짧게 둔다.
+
 ## [1.22.1] - 2026-12-29
 
 ### Fixed
